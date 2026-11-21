@@ -61,10 +61,17 @@ module.exports = {
   async execute(client) {
     await processDueActions(client);
 
-    const interval = setInterval(() => {
-      processDueActions(client).catch((error) => {
+    let polling = false;
+    const interval = setInterval(async () => {
+      if (polling) return;
+      polling = true;
+      try {
+        await processDueActions(client);
+      } catch (error) {
         logger.error('Failed to poll timed actions', error);
-      });
+      } finally {
+        polling = false;
+      }
     }, POLL_INTERVAL);
     interval.unref();
   }

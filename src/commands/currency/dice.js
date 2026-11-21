@@ -44,8 +44,7 @@ module.exports = {
       ]);
 
     if (carbonRoll > playerRoll) {
-      await CoinService.removeCoins(userId, amount);
-      const newBalance = await CoinService.getBalance(userId);
+      const { coins: newBalance } = await CoinService.removeCoins(userId, amount);
       embed.setColor(Theme.error);
       embed.setDescription(
         `You lost: <:token:${config.ids.emojis.token}> **${amount.toLocaleString()}**\n\nNew balance: <:token:${config.ids.emojis.token}> ${newBalance.toLocaleString()}`
@@ -53,8 +52,7 @@ module.exports = {
       message.reply({ embeds: [embed] });
     } else if (playerRoll > carbonRoll) {
       const toAdd = Math.round(amount * (winPercent / 100));
-      await CoinService.addCoins(userId, toAdd);
-      const newBalance = await CoinService.getBalance(userId);
+      const { coins: newBalance } = await CoinService.addCoins(userId, toAdd);
       embed.setColor(Theme.success);
       embed.setDescription(
         `You won: <:token:${config.ids.emojis.token}> **${toAdd.toLocaleString()}**\nWin percent: ${winPercent}%\n\nNew balance: <:token:${config.ids.emojis.token}> ${newBalance.toLocaleString()}`

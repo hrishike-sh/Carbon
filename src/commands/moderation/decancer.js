@@ -1,4 +1,3 @@
-const decancer = require('decancer');
 const { Message, Client } = require('discord.js');
 const config = require('../../config');
 
@@ -14,7 +13,7 @@ module.exports = {
     const target = message.mentions.members?.first() || null;
     if (!target) return message.reply('You have to mention someone!');
 
-    const cured = decancer(target.displayName).toString();
+    const cured = require('decancer')(target.displayName).toString();
 
     target.setNickname(cured);
 

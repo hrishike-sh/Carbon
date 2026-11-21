@@ -1,7 +1,6 @@
 const fs = require('fs/promises');
 const os = require('os');
 const path = require('path');
-const discordTranscripts = require('discord-html-transcripts-v2');
 const privacy = require('../database/services/privacyService');
 
 const DEFAULT_PUBLIC_DIR = path.join(os.homedir(), 'transcripts', 'public');
@@ -35,7 +34,8 @@ async function createHostedTranscript(channel, messages, options = {}) {
   const filePath = path.join(publicDir, fileName);
   const messageList = (Array.isArray(messages) ? messages : [...messages.values()]).filter(privacy.canTrack);
 
-  const html = await discordTranscripts.generateFromMessages(messageList, channel, {
+  const { generateFromMessages } = require('discord-html-transcripts-v2');
+  const html = await generateFromMessages(messageList, channel, {
     returnType: 'buffer',
     saveImages: true,
     poweredBy: false

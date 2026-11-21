@@ -6,7 +6,8 @@ const { warningEmbed, successEmbed, errorEmbed } = require('../../utils/embeds')
 const { generateMathQuestion, isCorrectMathAnswer } = require('../../utils/mathGame');
 const logger = require('../../utils/logger');
 
-const channelCooldowns = [];
+const channelCooldowns = new Set();
+const restrictedChannels = new Set([config.ids.channels.modChat, config.ids.channels.fightAds]);
 
 module.exports = {
   name: 'coinevents',
@@ -15,17 +16,13 @@ module.exports = {
     if (message.guild?.id !== config.ids.guildId) return;
     if (!message.channel?.id) return;
 
-    const restrictedChannels = [config.ids.channels.modChat, config.ids.channels.fightAds];
-    if (restrictedChannels.includes(message.channel.id)) return;
-    if (channelCooldowns.includes(message.channel.id)) return;
+    if (restrictedChannels.has(message.channel.id)) return;
+    if (channelCooldowns.has(message.channel.id)) return;
     if (Math.random() > 0.03) return;
 
     const channelId = message.channel.id;
-    channelCooldowns.push(channelId);
-    setTimeout(() => {
-      const index = channelCooldowns.indexOf(channelId);
-      if (index !== -1) channelCooldowns.splice(index, 1);
-    }, 1000 * 60 * 10);
+    channelCooldowns.add(channelId);
+    setTimeout(() => channelCooldowns.delete(channelId), 1000 * 60 * 10).unref();
 
     client.state.counts.coinEventsTriggered++;
 
@@ -42,7 +39,7 @@ module.exports = {
 };
 
 async function runHeist(message) {
-  const joined = [];
+  const joined = new Set();
   const row = new ActionRowBuilder().addComponents([
     new ButtonBuilder()
       .setLabel('JOIN HEIST')
@@ -64,15 +61,15 @@ async function runHeist(message) {
   const collector = mm.createMessageComponentCollector({ idle: 10_000 });
 
   collector.on('collect', async (button) => {
-    if (joined.includes(button.user.id)) {
+    if (joined.has(button.user.id)) {
       return button.reply({ flags: 64, content: "You've already joined the heist." });
     }
-    joined.push(button.user.id);
+    joined.add(button.user.id);
     return button.reply({ flags: 64, content: "You've joined the heist, good luck!" });
   });
 
   collector.on('end', async () => {
-    if (joined.length < 1) {
+    if (joined.size === 0) {
       const msg = await message.channel.send('The heist failed!');
       await sleep(2500);
       msg.delete().catch(() => {});
@@ -80,7 +77,7 @@ async function runHeist(message) {
       return;
     }
 
-    const pool = joined.length * (Math.floor(Math.random() * 100) + 300);
+    const pool = joined.size * (Math.floor(Math.random() * 100) + 300);
     const failed = [];
     const won = [];
 
@@ -89,7 +86,7 @@ async function runHeist(message) {
         failed.push(userId);
         const user = await CoinService.getUser(userId);
         const loss = Math.floor((user.coins || 0) / 10);
-        await Coin.findOneAndUpdate(
+        await Coin.updateOne(
           { userId },
           { $inc: { coins: -loss } },
           { upsert: true }
@@ -101,7 +98,7 @@ async function runHeist(message) {
 
     const winAmount = won.length > 0 ? Math.floor(pool / won.length) : 0;
     for (const userId of won) {
-      await Coin.findOneAndUpdate(
+      await Coin.updateOne(
         { userId },
         { $inc: { coins: winAmount } },
         { upsert: true }

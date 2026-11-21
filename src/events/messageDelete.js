@@ -16,10 +16,12 @@ module.exports = {
     if (!privacy.canTrack(message)) return;
 
     const client = message.client;
-    let snipes = client.state.snipes.snipes.get(message.channel.id) || [];
+    const snipes = client.state.snipes.snipes.get(message.channel.id) || [];
+    const { author } = message;
 
     snipes.unshift({
-      msg: message,
+      author: { id: author.id, name: author.tag, iconURL: author.displayAvatarURL() },
+      content: message.content,
       image: message.attachments?.first()?.proxyURL || null,
       time: Date.now()
     });

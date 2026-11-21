@@ -1,7 +1,5 @@
 const config = require('../../config');
-const { CoinService } = require('../../database/services/coinService');
 const Coin = require('../../database/models/coins');
-const { sleep } = require('../../utils/helpers');
 
 const cooldowns = new Set();
 
@@ -22,7 +20,7 @@ module.exports = {
       amount = Math.floor(amount * 1.5);
     }
 
-    await Coin.findOneAndUpdate(
+    await Coin.updateOne(
       { userId },
       { $inc: { coins: amount } },
       { upsert: true }

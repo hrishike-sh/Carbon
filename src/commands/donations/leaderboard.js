@@ -12,6 +12,52 @@ const Grinder = require('../../database/models/grinder_dono');
 const Karuta = require('../../database/models/tickets');
 const { Theme } = require('../../utils/embeds');
 
+const DISPLAY_LIMIT = 10;
+const EXACT_RANK_LIMIT = 49;
+
+async function loadLeaderboard(model, userField, scoreField, authorId) {
+  const sort = { [scoreField]: -1 };
+  const profiles = await model.find({})
+    .sort(sort)
+    .select({ [userField]: 1, [scoreField]: 1, _id: 0 })
+    .limit(EXACT_RANK_LIMIT)
+    .lean();
+
+  const index = profiles.findIndex((profile) => profile[userField] === authorId);
+  let author = profiles[index];
+  if (!author && profiles.length === EXACT_RANK_LIMIT) {
+    author = await model.findOne({ [userField]: authorId })
+      .sort(sort)
+      .select({ [scoreField]: 1, _id: 0 })
+      .lean();
+  }
+
+  return {
+    leaders: profiles.slice(0, DISPLAY_LIMIT),
+    author,
+    rank: index < 0 ? '50+' : index + 1,
+    userField,
+    scoreField
+  };
+}
+
+async function leaderboardDescription(leaderboard, authorTag, icon, getTag) {
+  const { leaders, author, rank, userField, scoreField } = leaderboard;
+  const lines = [];
+  for (const [index, profile] of leaders.entries()) {
+    const tag = await getTag(profile[userField]);
+    const score = profile[scoreField]?.toLocaleString() || '0';
+    lines.push(`${index + 1}. **${tag}**: ${icon} ${score}`);
+  }
+
+  let authorLine = '';
+  if (author) {
+    const score = author[scoreField] === undefined ? 0 : author[scoreField];
+    authorLine = `**${rank}. ${authorTag}: ${icon} ${score?.toLocaleString() || 'None'}**`;
+  }
+  return `${lines.join('\n')}\n\n${authorLine}`;
+}
+
 module.exports = {
   name: 'leaderboard',
   aliases: ['lb'],
@@ -24,122 +70,42 @@ module.exports = {
    */
   async execute(message, args, client) {
     const waitMessage = await message.reply('Fetching databases...');
-    const MainRawLB = await Main.find({}).sort({
-      messages: -1
-    });
-    const GrinderRawLB = await Grinder.find({}).sort({
-      amount: -1
-    });
-    const KarutaRawLB = await Karuta.find({}).sort({
-      amount: -1
-    });
+    const { id: authorId, tag: authorTag } = message.author;
+    const [mainLeaderboard, grinderLeaderboard, karutaLeaderboard] = await Promise.all([
+      loadLeaderboard(Main, 'userID', 'messages', authorId),
+      loadLeaderboard(Grinder, 'userID', 'amount', authorId),
+      loadLeaderboard(Karuta, 'userId', 'amount', authorId)
+    ]);
 
     await waitMessage.edit('Making fancy leaderboards...');
-    const LBs = {
-      main: [],
-      grinder: [],
-      karuta: []
+    const tags = new Map([[authorId, authorTag]]);
+    const getTag = async (userId) => {
+      if (!tags.has(userId)) {
+        const user = await client.users.fetch(userId, { cache: false }).catch(() => null);
+        tags.set(userId, user?.tag || 'Unknown#00000');
+      }
+      return tags.get(userId);
     };
-
-    for (const Profile of MainRawLB) {
-      if (LBs.main.length > 9) break;
-      const user =
-        (await client.users.fetch(Profile.userID).catch(() => null)) ||
-        'Unknown#00000';
-
-      LBs.main.push(
-        `${MainRawLB.indexOf(Profile) + 1}. **${user.tag}**: ⏣ ${
-          Profile?.messages?.toLocaleString() || '0'
-        }`
-      );
-    }
-    for (const Profile of GrinderRawLB) {
-      if (LBs.grinder.length > 9) break;
-      const user =
-        (await client.users.fetch(Profile.userID).catch(() => null)) ||
-        'Unknown#00000';
-
-      LBs.grinder.push(
-        `${GrinderRawLB.indexOf(Profile) + 1}. **${user.tag}**: ⏣ ${
-          Profile?.amount?.toLocaleString() || '0'
-        }`
-      );
-    }
-    for (const Profile of KarutaRawLB) {
-      if (LBs.karuta.length > 9) break;
-      const user =
-        (await client.users.fetch(Profile.userId).catch(() => null)) ||
-        'Unknown#00000';
-
-      LBs.karuta.push(
-        `${KarutaRawLB.indexOf(Profile) + 1}. **${user.tag}**: :tickets: ${
-          Profile.amount.toLocaleString() || '0'
-        }`
-      );
-    }
-    const him = {
-      main: MainRawLB.find((user) => user.userID == message.author.id) || null,
-      grinder:
-        GrinderRawLB.find((user) => user.userID == message.author.id) || null,
-      karuta:
-        KarutaRawLB.find((user) => user.userId == message.author.id) || null
-    };
+    const mainDescription = await leaderboardDescription(mainLeaderboard, authorTag, '⏣', getTag);
+    const grinderDescription = await leaderboardDescription(grinderLeaderboard, authorTag, '⏣', getTag);
+    const karutaDescription = await leaderboardDescription(karutaLeaderboard, authorTag, ':tickets:', getTag);
     waitMessage.delete();
 
     const MainEmbed = new EmbedBuilder()
       .setColor(Theme.info)
       .setTitle('Main Donations Leaderboard')
       .setTimestamp()
-      .setDescription(
-        LBs.main.join('\n') +
-          `\n\n${
-            him.main
-              ? `**${
-                  MainRawLB.indexOf(him.main) + 1 > 49
-                    ? '50+'
-                    : MainRawLB.indexOf(him.main) + 1
-                }. ${message.author.tag}: ⏣ ${
-                  him?.main?.messages?.toLocaleString() || 'None'
-                }**`
-              : ''
-          }`
-      );
+      .setDescription(mainDescription);
     const GrinderEmbed = new EmbedBuilder()
       .setColor(Theme.success)
       .setTitle('Grinder Donations Leaderboard')
       .setTimestamp()
-      .setDescription(
-        LBs.grinder.join('\n') +
-          `\n\n${
-            him.grinder
-              ? `**${
-                  GrinderRawLB.indexOf(him.grinder) + 1 > 49
-                    ? '50+'
-                    : GrinderRawLB.indexOf(him.grinder) + 1
-                }. ${message.author.tag}: ⏣ ${
-                  him?.grinder?.amount?.toLocaleString() || 'None'
-                }**`
-              : ''
-          }`
-      );
+      .setDescription(grinderDescription);
     const KarutaEmbed = new EmbedBuilder()
       .setColor(Theme.info)
       .setTitle('Karuta Donations Leaderboard')
       .setTimestamp()
-      .setDescription(
-        LBs.karuta.join('\n') +
-          `\n\n${
-            him.karuta
-              ? `**${
-                  KarutaRawLB.indexOf(him.karuta) + 1 > 49
-                    ? '50+'
-                    : KarutaRawLB.indexOf(him.karuta) + 1
-                }. ${message.author.tag}: :tickets: ${
-                  him?.karuta?.amount?.toLocaleString() || 'None'
-                }**`
-              : ''
-          }`
-      );
+      .setDescription(karutaDescription);
     const mainButton = new ButtonBuilder()
       .setLabel('Main')
       .setStyle(ButtonStyle.Success)

@@ -40,6 +40,39 @@ test('capture paths skip opted-out messages before storing or reposting them', a
   });
 });
 
+test('snipe history stores bounded snapshots and releases deleted channels', async () => {
+  const { createClient } = require('../src/client/Client');
+  const client = createClient();
+  const channel = { id: 'channel' };
+  const author = { id: 'user', tag: 'User', displayAvatarURL: () => 'https://example.com/avatar.png' };
+  const attachments = new Collection([['image', { proxyURL: 'https://example.com/image.png' }]]);
+  const messageDelete = require('../src/events/messageDelete');
+  const messageUpdate = require('../src/events/messageUpdate');
+  const message = { client, channel, author, attachments };
+
+  for (let index = 0; index < 26; index++) {
+    await messageDelete.execute({ ...message, content: `message ${index}` });
+  }
+  await messageUpdate.execute({ channel, content: 'before' }, { ...message, content: 'after' });
+
+  const { snipes, esnipes } = client.state.snipes;
+  const deletions = snipes.get(channel.id);
+  const edits = esnipes.get(channel.id);
+  const authorSnapshot = { id: author.id, name: author.tag, iconURL: author.displayAvatarURL() };
+  assert.equal(deletions.length, 25);
+  assert.deepEqual(deletions[0], {
+    author: authorSnapshot, content: 'message 25', image: attachments.first().proxyURL,
+    time: deletions[0].time
+  });
+  assert.deepEqual(edits[0], { author: authorSnapshot, oldContent: 'before', newContent: 'after' });
+
+  client.emit('channelDelete', channel);
+  assert.equal(snipes.has(channel.id), false);
+  assert.equal(esnipes.has(channel.id), false);
+  assert.equal(deletions.length, 0);
+  assert.equal(edits.length, 0);
+});
+
 test('raw reply and forwarded copies cannot bypass an author opt-out', async () => {
   await privacy.setOptOut('private-user', true);
   const result = privacy.filterPacket({
@@ -140,7 +173,7 @@ test('privacy command clears active caches and histories without elevated roles'
       t.mock.method(Model, method, async (...args) => operations.push({ name, method, args }));
     }
   }
-  const entries = [{ msg: { author: { id: 'private-user' } } }, { msg: { author: { id: 'public-user' } } }];
+  const entries = [{ author: { id: 'private-user' } }, { author: { id: 'public-user' } }];
   const edits = [{ author: { id: 'private-user' } }];
   const client = { state: {
     snipes: { snipes: new Collection([['channel', entries]]), esnipes: new Collection([['channel', edits]]) },
@@ -152,7 +185,7 @@ test('privacy command clears active caches and histories without elevated roles'
   }, ['optout'], client);
   assert.equal(privacy.isOptedOut('private-user'), true);
   assert.equal(entries.length, 1);
-  assert.equal(entries[0].msg.author.id, 'public-user');
+  assert.equal(entries[0].author.id, 'public-user');
   assert.equal(edits.length, 0);
   assert.equal(client.state.counts.activeUsers.size, 0);
   assert.equal(operations.length, 4);

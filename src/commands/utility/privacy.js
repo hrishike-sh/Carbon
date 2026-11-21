@@ -8,7 +8,7 @@ function clearCachedMessages(client, userId) {
     for (const [channelId, entries] of cache) {
       // Mutate in place so existing snipe collectors also lose these entries.
       for (let i = entries.length - 1; i >= 0; i--) {
-        if ((entries[i].author?.id || entries[i].msg?.author?.id) === userId) entries.splice(i, 1);
+        if (entries[i].author.id === userId) entries.splice(i, 1);
       }
       if (!entries.length) cache.delete(channelId);
     }

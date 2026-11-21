@@ -19,7 +19,7 @@ function buildESnipeEmbed(target, index, total) {
   const { author, oldContent, newContent } = target;
   return createEmbed({
     color: 'Random',
-    author: author ? { name: author.tag, iconURL: author.displayAvatarURL() || null } : { name: 'Unknown' },
+    author: { name: author.name, iconURL: author.iconURL },
     fields: [
       { name: 'Old Message', value: oldContent || '*[no content]*', inline: true },
       { name: 'New Message', value: newContent || '*[no content]*', inline: true }

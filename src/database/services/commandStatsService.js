@@ -7,10 +7,6 @@ function toDateKey(date = new Date()) {
   return date.toISOString().slice(0, 10);
 }
 
-function fromDateKey(dateKey) {
-  return new Date(`${dateKey}T00:00:00.000Z`);
-}
-
 function addDays(date, days) {
   return new Date(date.getTime() + days * DAY_MS);
 }
@@ -109,27 +105,39 @@ class CommandStatsService {
 
   async getUsage({ guildId, period = 'daily', commandName = null }) {
     const buckets = getBuckets(period);
-    const startKey = toDateKey(buckets[0].start);
     const query = {
       guildId,
-      dateKey: { $gte: startKey }
+      dateKey: {
+        $gte: toDateKey(buckets[0].start),
+        $lt: toDateKey(buckets[buckets.length - 1].end)
+      }
     };
 
     const normalisedCommand = normaliseCommandName(commandName);
     if (normalisedCommand) query.commandName = normalisedCommand;
 
-    const docs = await CommandStats.find(query).lean();
-    const totalsByBucket = new Map(buckets.map((bucket) => [bucket.key, 0]));
+    const bucketByDate = new Map();
+    for (const bucket of buckets) {
+      bucket.uses = 0;
+      for (let day = bucket.start; day < bucket.end; day = addDays(day, 1)) {
+        bucketByDate.set(toDateKey(day), bucket);
+      }
+    }
+
     const totalsByCommand = new Map();
     let prefixTotal = 0;
     let slashTotal = 0;
 
-    for (const doc of docs) {
-      const docDate = fromDateKey(doc.dateKey);
-      const bucket = buckets.find((item) => docDate >= item.start && docDate < item.end);
+    const docs = CommandStats.find(query)
+      .select({ dateKey: 1, commandName: 1, commandType: 1, uses: 1, _id: 0 })
+      .lean()
+      .cursor({ batchSize: 500 });
+
+    for await (const doc of docs) {
+      const bucket = bucketByDate.get(doc.dateKey);
       if (!bucket) continue;
 
-      totalsByBucket.set(bucket.key, totalsByBucket.get(bucket.key) + doc.uses);
+      bucket.uses += doc.uses;
       totalsByCommand.set(
         doc.commandName,
         (totalsByCommand.get(doc.commandName) || 0) + doc.uses
@@ -144,7 +152,7 @@ class CommandStatsService {
       commandName: normalisedCommand,
       buckets: buckets.map((bucket) => ({
         label: bucket.label,
-        value: totalsByBucket.get(bucket.key) || 0
+        value: bucket.uses || 0
       })),
       total: prefixTotal + slashTotal,
       prefixTotal,

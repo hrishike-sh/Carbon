@@ -26,13 +26,9 @@ module.exports = {
       if (!userId) return message.reply(eg);
 
       userId = userId.replace(/[^0-9]/g, '');
-      const dbEntry = await DATABASE.findOne({
-        userId
-      });
-      if (!dbEntry) return message.reply(`User ID: ${userId} is not AFK!`);
-
-      await DATABASE.deleteOne({ userId });
-      client.state.afks = client.state.afks.filter((a) => a !== userId);
+      const { deletedCount } = await DATABASE.deleteOne({ userId });
+      client.state.afks.delete(userId);
+      if (!deletedCount) return message.reply(`User ID: ${userId} is not AFK!`);
       return message.reply(`<@${userId}> should no longer be AFK.`);
     } else if (action.toLowerCase() == 'ignore') {
       if (!message.member.permissions.has('Administrator')) {
@@ -53,10 +49,8 @@ module.exports = {
       const channel = message.channel;
       if (server.afkIgnore.includes(channel.id)) {
         server.afkIgnore = server.afkIgnore.filter((a) => a !== channel.id);
-        client.state.afkIgnore = client.state.afkIgnore.filter(
-          (a) => a !== channel.id
-        );
         await server.save();
+        client.state.afkIgnore.delete(channel.id);
         return message.reply(`${channel.toString()} is no longer AFK Ignored.`);
       } else {
         if (server.afkIgnore) {
@@ -64,8 +58,8 @@ module.exports = {
         } else {
           server.afkIgnore = [channel.id];
         }
-        client.state.afkIgnore.push(channel.id);
         await server.save();
+        client.state.afkIgnore.add(channel.id);
 
         return message.reply(`${channel.toString()} is now AFK Ignored!`);
       }

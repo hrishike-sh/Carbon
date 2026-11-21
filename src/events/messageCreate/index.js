@@ -39,7 +39,7 @@ module.exports = {
 
   async load(client) {
     const settings = await settingsService.load();
-    client.state.afkIgnore = settings.afkIgnore || [];
+    client.state.afkIgnore = new Set(settings.afkIgnore);
     await require('./highlight').load(client);
   }
 };

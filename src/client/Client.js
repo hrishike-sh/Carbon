@@ -1,4 +1,4 @@
-const { Client, GatewayIntentBits, Partials, Collection } = require('discord.js');
+const { Client, Events, GatewayIntentBits, Partials, Collection, Options } = require('discord.js');
 const logger = require('../utils/logger');
 
 function createClient() {
@@ -10,23 +10,22 @@ function createClient() {
       GatewayIntentBits.GuildMembers,
       GatewayIntentBits.GuildMessageReactions
     ],
-    partials: [Partials.Reaction, Partials.Message]
+    partials: [Partials.Reaction, Partials.Message],
+    makeCache: Options.cacheWithLimits({
+      ...Options.DefaultMakeCacheSettings,
+      ReactionUserManager: 0
+    })
   });
 
   client.state = {
     commands: new Collection(),
     slashCommands: new Collection(),
-    cooldowns: new Collection(),
     snipes: {
       snipes: new Collection(),
       esnipes: new Collection()
     },
-    antiBot: {
-      messageCounts: new Map(),
-      processing: new Set()
-    },
-    afks: [],
-    afkIgnore: [],
+    afks: new Map(),
+    afkIgnore: new Set(),
     highlights: null,
     lastHighlightPing: null,
     counts: {
@@ -39,6 +38,17 @@ function createClient() {
       activeUsers: new Set()
     }
   };
+
+  function clearSnipeHistory(channel) {
+    for (const cache of Object.values(client.state.snipes)) {
+      const history = cache.get(channel.id);
+      if (!history) continue;
+      history.length = 0;
+      cache.delete(channel.id);
+    }
+  }
+  client.on(Events.ChannelDelete, clearSnipeHistory);
+  client.on(Events.ThreadDelete, clearSnipeHistory);
 
   client.on('error', (err) => {
     logger.error('Discord client error', err);

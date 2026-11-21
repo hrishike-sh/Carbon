@@ -6,7 +6,6 @@ const {
   ButtonStyle
 } = require('discord.js');
 const querystring = require('node:querystring');
-const r2 = require('r2');
 const { infoEmbed } = require('../../utils/embeds');
 
 module.exports = {
@@ -79,6 +78,7 @@ const getImage = async (id) => {
 
   let queryString = querystring.stringify(query_params);
   try {
+    const r2 = require('r2');
     let _url = `https://api.thecatapi.com/v1/images/search?${queryString}`;
     var response = await r2.get(_url, { headers }).json;
   } catch (e) {

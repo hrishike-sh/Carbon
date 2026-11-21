@@ -206,38 +206,25 @@ module.exports = {
         ]
       });
     } else if (subcommand == 'list') {
-      const all = await Database.find({}).sort({ created: 1 });
-
+      const entries = Database.find({ amount: { $gt: 0 } }, 'userId amount -_id')
+        .sort({ created: 1 })
+        .lean()
+        .cursor({ batchSize: 100 });
+      const lines = [];
       let start = 1;
-      let end;
-
-      const data = [];
-
-      for (const user of all) {
-        if (user.amount <= 0) continue;
-        end = start + user.amount - 1;
-        data.push(
-          `\`${start}-${end}\`: <@${user.userId}> (${user.amount}) entries`
-        );
-        start = end + 1;
-      }
-
-      const chunked = chunkArray(data, 25);
-      const messages = [];
-      for (let i = 0; i < chunked.length; i += 2) {
-        const embeds = [];
-        for (const data of chunked.slice(i, i + 2)) {
-          embeds.push(
-            new EmbedBuilder()
-              .setDescription(data.join('\n'))
-              .setColor(Theme.success)
-          );
+      try {
+        for await (const { userId, amount } of entries) {
+          const end = start + amount - 1;
+          lines.push(`\`${start}-${end}\`: <@${userId}> (${amount}) entries`);
+          start = end + 1;
+          if (lines.length === 50) {
+            await sendEntryList(message.channel, lines);
+            lines.length = 0;
+          }
         }
-        messages.push({ embeds });
-      }
-
-      for (const msg of messages) {
-        await message.channel.send(msg);
+        if (lines.length) await sendEntryList(message.channel, lines);
+      } finally {
+        await entries.close().catch(() => {});
       }
     } else if (subcommand == 'view') {
       const dbUser =
@@ -280,10 +267,12 @@ module.exports = {
   }
 };
 
-function chunkArray(array, chunkSize = 25) {
-  const result = [];
-  for (let i = 0; i < array.length; i += chunkSize) {
-    result.push(array.slice(i, i + chunkSize));
+function sendEntryList(channel, lines) {
+  const embeds = [];
+  for (let index = 0; index < lines.length; index += 25) {
+    embeds.push(new EmbedBuilder()
+      .setDescription(lines.slice(index, index + 25).join('\n'))
+      .setColor(Theme.success));
   }
-  return result;
+  return channel.send({ embeds });
 }

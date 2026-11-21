@@ -1,14 +1,11 @@
 const { infoEmbed } = require('../../utils/embeds');
+const ARITHMETIC = /^\d+(\s*[+\-*/]\s*\d+)+$/;
 
 module.exports = {
   name: 'calc',
 
   async execute(message) {
-    const regex = /^\d+(\s*[+\-*/]\s*\d+)*$/;
-    if (!regex.test(message.content)) return;
-
-    const secondRegex = /(\+|-|\/|\*)/g;
-    if (!secondRegex.test(message.content)) return;
+    if (!ARITHMETIC.test(message.content)) return;
 
     await message.react('➕');
 
@@ -22,7 +19,7 @@ module.exports = {
 
       const reaction = collected.first();
       if (reaction.emoji.name === '➕') {
-        const math = require('mathjs');
+        const math = require('mathjs/number');
         const result = math.evaluate(message.content);
         await message.reply({
           embeds: [

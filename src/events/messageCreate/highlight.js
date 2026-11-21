@@ -6,6 +6,7 @@ const privacy = require('../../database/services/privacyService');
 const NOTIFICATION_COOLDOWN = 5 * 60 * 1000;
 const CONTEXT_MESSAGE_LIMIT = 2;
 const CONTEXT_CONTENT_LIMIT = 600;
+const scheduledCleanups = new WeakSet();
 
 function normalizeHighlight(value) {
   return value.trim().replace(/\s+/g, ' ').toLowerCase();
@@ -30,45 +31,75 @@ function truncate(content, maxLength) {
   return `${content.slice(0, maxLength - 1)}…`;
 }
 
+function keywordMatches(matchers, keyword, content) {
+  let matcher = matchers.get(keyword);
+  if (!matcher) {
+    matcher = highlightRegex([keyword], 'iu');
+    matchers.set(keyword, matcher);
+  }
+  return matcher.test(content);
+}
+
+function onCooldown(client, userId, now) {
+  const lastPing = client.state.lastHighlightPing?.get(userId);
+  return lastPing !== undefined && now - lastPing < NOTIFICATION_COOLDOWN;
+}
+
+function scheduleCleanup(timestamps) {
+  if (scheduledCleanups.has(timestamps)) return;
+  scheduledCleanups.add(timestamps);
+  setTimeout(() => {
+    scheduledCleanups.delete(timestamps);
+    const cutoff = Date.now() - NOTIFICATION_COOLDOWN;
+    for (const [userId, time] of timestamps) {
+      if (time <= cutoff) timestamps.delete(userId);
+    }
+    if (timestamps.size) scheduleCleanup(timestamps);
+  }, NOTIFICATION_COOLDOWN).unref();
+}
+
 async function onMessage(message, client) {
   if (!privacy.canTrack(message)) return;
   const highlightMap = client.state.highlights;
   if (!message.content || !highlightMap || highlightMap.size === 0) return;
 
-  const usersToNotify = new Map();
+  const matchers = client.state.highlightMatchers ??= new Map();
+  const now = Date.now();
+  let usersToNotify;
 
   for (const [keyword, subscribers] of highlightMap) {
-    if (!highlightRegex([keyword]).test(message.content)) continue;
+    if (!keywordMatches(matchers, keyword, message.content)) continue;
 
     for (const userId of subscribers) {
       if (privacy.isOptedOut(userId)) continue;
       if (userId === message.author.id) continue;
+      if (onCooldown(client, userId, now)) continue;
       if (!message.channel.permissionsFor(userId)?.has(PermissionFlagsBits.ViewChannel)) continue;
 
-      const matchedKeywords = usersToNotify.get(userId) || new Set();
-      matchedKeywords.add(keyword);
-      usersToNotify.set(userId, matchedKeywords);
+      usersToNotify ??= new Map();
+      const matchedKeywords = usersToNotify.get(userId);
+      if (matchedKeywords) matchedKeywords.push(keyword);
+      else usersToNotify.set(userId, [keyword]);
     }
   }
 
-  if (usersToNotify.size === 0) return;
+  if (!usersToNotify) return;
 
   const previousMessages = await message.channel.messages.fetch({
     before: message.id,
-    limit: CONTEXT_MESSAGE_LIMIT
+    limit: CONTEXT_MESSAGE_LIMIT,
+    cache: false
   });
   const contextMessages = [...previousMessages.values()].reverse().concat(message);
 
-  for (const [userId, keywordSet] of usersToNotify) {
+  for (const [userId, keywords] of usersToNotify) {
     if (!privacy.canTrack(message) || privacy.isOptedOut(userId)) continue;
-    const lastPing = client.state.lastHighlightPing?.get(userId) || 0;
-    if (Date.now() - lastPing < NOTIFICATION_COOLDOWN) continue;
+    if (onCooldown(client, userId, Date.now())) continue;
 
-    const user = await client.users.fetch(userId).catch(() => null);
+    const user = await client.users.fetch(userId, { cache: false }).catch(() => null);
     if (!user) continue;
     if (!privacy.canTrack(message) || privacy.isOptedOut(userId)) continue;
 
-    const keywords = [...keywordSet];
     const matchRegex = highlightRegex(keywords);
     const contextLog = contextMessages
       .filter(privacy.canTrack)
@@ -89,8 +120,9 @@ async function onMessage(message, client) {
 
     try {
       await user.send({ embeds: [embed] });
-      if (!client.state.lastHighlightPing) client.state.lastHighlightPing = new Map();
-      client.state.lastHighlightPing.set(userId, Date.now());
+      const timestamps = client.state.lastHighlightPing ??= new Map();
+      timestamps.set(userId, Date.now());
+      scheduleCleanup(timestamps);
     } catch (error) {
       if (error.code !== 50007) console.error('Highlight notification error:', error);
     }
@@ -98,11 +130,11 @@ async function onMessage(message, client) {
 }
 
 async function loadHighlights(client) {
-  const entries = await db.find();
+  const entries = db.find({}, 'userId highlights -_id').lean().cursor();
   const highlightMap = new Map();
 
-  for (const entry of entries) {
-    for (const storedKeyword of entry.highlights) {
+  for await (const entry of entries) {
+    for (const storedKeyword of entry.highlights || []) {
       const keyword = normalizeHighlight(storedKeyword);
       if (!keyword) continue;
 
@@ -113,6 +145,7 @@ async function loadHighlights(client) {
   }
 
   client.state.highlights = highlightMap;
+  client.state.highlightMatchers = new Map();
   client.state.lastHighlightPing = new Map();
   console.log('Loaded highlights into memory.');
 }

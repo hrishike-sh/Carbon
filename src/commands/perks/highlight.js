@@ -51,7 +51,7 @@ module.exports = {
     if (!subcommand) return usage(message);
 
     if (subcommand === 'list' || subcommand === 'show') {
-      const entry = await db.findOne({ userId });
+      const entry = await db.findOne({ userId }, 'highlights -_id').lean();
       const highlights = entry?.highlights || [];
 
       if (highlights.length === 0) {
@@ -142,6 +142,7 @@ module.exports = {
       client.state.highlights.set(highlight, remainingSubscribers);
     } else {
       client.state.highlights?.delete(highlight);
+      client.state.highlightMatchers?.delete(highlight);
     }
 
     return compactReply(message, `Removed ${inlineCode(highlight)} from your highlights.`, Theme.success);

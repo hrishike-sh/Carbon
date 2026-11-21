@@ -58,8 +58,10 @@ class CoinService {
 
   async getLeaderboard(limit = 10) {
     return Coin.find({ coins: { $gt: 0 } })
+      .select({ userId: 1, coins: 1, _id: 0 })
       .sort({ coins: -1 })
-      .limit(limit);
+      .limit(limit)
+      .lean();
   }
 
   async wipeUser(userId) {

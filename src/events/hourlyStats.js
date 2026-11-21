@@ -15,24 +15,28 @@ function snapshot(client) {
 
 module.exports = {
   name: 'hourlyStats',
+  once: true,
 
   execute(client) {
-    const channel = client.channels.cache.get(config.ids.channels.stats);
-    if (!channel) return;
-
     let last = snapshot(client);
 
-    setInterval(() => {
+    const interval = setInterval(() => {
       try {
         const now = snapshot(client);
+        const previous = last;
         const activeUsers = client.state.counts.activeUsers.size;
+        last = now;
+        client.state.counts.activeUsers.clear();
 
-        const messagesRead = now.messagesRead - last.messagesRead;
-        const prefixCmds = now.commandsRan - last.commandsRan;
-        const slashCmds = now.slashCommandsRan - last.slashCommandsRan;
-        const coinEvents = now.coinEventsTriggered - last.coinEventsTriggered;
-        const heists = now.heistsTriggered - last.heistsTriggered;
-        const mathEvents = now.mathEventsTriggered - last.mathEventsTriggered;
+        const channel = client.channels.cache.get(config.ids.channels.stats);
+        if (!channel?.isTextBased()) return;
+
+        const messagesRead = now.messagesRead - previous.messagesRead;
+        const prefixCmds = now.commandsRan - previous.commandsRan;
+        const slashCmds = now.slashCommandsRan - previous.slashCommandsRan;
+        const coinEvents = now.coinEventsTriggered - previous.coinEventsTriggered;
+        const heists = now.heistsTriggered - previous.heistsTriggered;
+        const mathEvents = now.mathEventsTriggered - previous.mathEventsTriggered;
         const totalCmds = prefixCmds + slashCmds;
 
         const embed = new EmbedBuilder()
@@ -91,12 +95,10 @@ module.exports = {
           .setFooter({ text: `All-time messages: ${now.messagesRead.toLocaleString()} | All-time commands: ${(now.commandsRan + now.slashCommandsRan).toLocaleString()}` });
 
         channel.send({ embeds: [embed] }).catch(() => {});
-
-        last = now;
-        client.state.counts.activeUsers.clear();
       } catch (err) {
         console.error('Hourly stats error:', err);
       }
     }, 1000 * 60 * 60);
+    interval.unref();
   }
 };

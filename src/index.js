@@ -11,7 +11,6 @@ const settingsService = require('./database/services/settingsService');
 const { CommandStatsService } = require('./database/services/commandStatsService');
 const afkModel = require('./database/models/afk');
 const cooldowns = require('./command/cooldowns');
-const antiBot = require('./client/AntiBot');
 const logger = require('./utils/logger');
 const privacy = require('./database/services/privacyService');
 const { cleanupTeamNames } = require('./utils/summerFight');
@@ -21,7 +20,7 @@ const {
   errorEmbed,
   replyError
 } = require('./utils/embeds');
-const { Events, Collection } = require('discord.js');
+const { Events } = require('discord.js');
 
 async function main() {
   const client = createClient();
@@ -30,22 +29,19 @@ async function main() {
     console.log(`[BOT]: Client is online!\n  Server Count: ${client.guilds.cache.size}`);
 
     client.user.setPresence({ status: 'dnd' });
+    client.emit('hourlyStats');
 
     // Load settings cache
     const settings = await settingsService.load();
-    client.state.afkIgnore = settings.afkIgnore || [];
+    client.state.afkIgnore = new Set(settings.afkIgnore);
 
     // Load highlights into memory
     await highlightModule.load(client);
 
     // Load AFK users into memory
-    const afkUsers = await afkModel.find();
-    for (const afkUser of afkUsers) {
-      client.state.afks.push(afkUser.userId);
+    for await (const { userId } of afkModel.find({}, { _id: 0, userId: 1 }).lean().cursor()) {
+      if (!client.state.afks.has(userId)) client.state.afks.set(userId, 0);
     }
-
-    // Start hourly stats reporter
-    client.emit('hourlyStats');
 
     // Leave small guilds (keep Carbon server and main guild)
     if (client.shard) {
@@ -84,7 +80,7 @@ async function main() {
     }
 
     const content = message.content;
-    if (!content.toLowerCase().startsWith(config.prefix)) return;
+    if (content.slice(0, config.prefix.length).toLowerCase() !== config.prefix) return;
 
     const args = content.slice(config.prefix.length).trim().split(/ +/g);
     const commandName = args.shift().toLowerCase();

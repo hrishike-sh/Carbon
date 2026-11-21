@@ -17,12 +17,11 @@ const ALLOWED_ROLES = [
 ];
 
 function buildSnipeEmbed(target, index, total) {
-  const { msg, time, image } = target;
-  const author = msg.author;
+  const { author, content, time, image } = target;
   return createEmbed({
     color: 'Random',
-    author: author ? { name: author.tag, iconURL: author.displayAvatarURL() } : { name: 'Unknown' },
-    description: msg.content || '*[no content]*',
+    author: { name: author.name, iconURL: author.iconURL },
+    description: content || '*[no content]*',
     footer: `${index + 1}/${total}`,
     timestamp: time,
     image

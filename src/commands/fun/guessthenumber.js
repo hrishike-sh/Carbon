@@ -73,15 +73,15 @@ module.exports = {
       message.channel.permissionOverwrites.edit(message.guild.roles.everyone, {
         SendMessages: true
       });
-      const mainCollector = await message.channel.createMessageCollector();
-      mainCollector.on('collect', async (msg) => {
-        if (msg.content != randomNumber) return;
-
+      const mainCollector = message.channel.createMessageCollector({
+        filter: (msg) => Number(msg.content) === randomNumber,
+        max: 1
+      });
+      mainCollector.once('collect', async (msg) => {
         message.channel.permissionOverwrites.edit(
           message.guild.roles.everyone,
           { SendMessages: false }
         );
-        mainCollector.stop();
         return msg.reply({
           embeds: [
             {

@@ -14,22 +14,23 @@ module.exports = {
   ],
 
   async execute(message, args, client) {
+    const userId = message.author.id;
     let reason = args.join(' ') || 'AFK';
     reason = reason.replace(/(@(everyone|here|[!&]?[\d]+))/gi, '');
 
     if (reason.toLowerCase() === 'remove') {
-      await DATABASE.deleteOne({ userId: message.author.id });
-      client.state.afks = client.state.afks.filter((id) => id !== message.author.id);
+      await DATABASE.deleteOne({ userId });
+      client.state.afks.delete(userId);
       return message.reply('You are no longer AFK!');
     }
 
-    const dbUser = await DATABASE.findOne({ userId: message.author.id });
+    const dbUser = await DATABASE.exists({ userId });
     if (dbUser) {
       return message.reply("You're already AFK!");
     }
 
     const entry = new DATABASE({
-      userId: message.author.id,
+      userId,
       reason,
       time: Date.now(),
       dms: []
@@ -37,10 +38,7 @@ module.exports = {
 
     await entry.save();
 
-    message.reply(`You are now AFK!\nReason: ${reason}`);
-
-    setTimeout(() => {
-      client.state.afks.push(message.author.id);
-    }, 5000);
+    client.state.afks.set(userId, Date.now() + 5000);
+    return message.reply(`You are now AFK!\nReason: ${reason}`);
   }
 };

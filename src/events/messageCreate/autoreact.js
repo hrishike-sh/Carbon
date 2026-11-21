@@ -2,18 +2,7 @@ const config = require('../../config');
 const { getAutoReacts } = require('../../utils/autoReact');
 const privacy = require('../../database/services/privacyService');
 
-function isExplicitUserMention(content, userId) {
-  const mentionRegex = new RegExp(`<@!?${userId}>`);
-  return mentionRegex.test(content);
-}
-
-function keywordMatches(message, keyword) {
-  if (/^\d{17,20}$/.test(keyword)) {
-    return isExplicitUserMention(message.content, keyword);
-  }
-
-  return message.content.toLowerCase().includes(keyword);
-}
+const USER_ID = /^\d{17,20}$/;
 
 function pickRandom(items, count) {
   if (items.length <= count) return items;
@@ -41,14 +30,20 @@ module.exports = {
 
     const matchedReactions = new Set();
     const selfMatches = new Map();
+    const content = message.content.toLowerCase();
 
     for (const entry of autoReacts) {
-      if (!keywordMatches(message, entry.keyword)) continue;
+      const { keyword } = entry;
+      const isUserId = USER_ID.test(keyword);
+      const matches = isUserId
+        ? content.includes(`<@${keyword}>`) || content.includes(`<@!${keyword}>`)
+        : content.includes(keyword);
+      if (!matches) continue;
 
-      if (/^\d{17,20}$/.test(entry.keyword) && entry.createdBy === entry.keyword) {
-        const reactions = selfMatches.get(entry.keyword) || [];
+      if (isUserId && entry.createdBy === keyword) {
+        const reactions = selfMatches.get(keyword) || [];
         reactions.push(entry.reaction);
-        selfMatches.set(entry.keyword, reactions);
+        selfMatches.set(keyword, reactions);
       } else {
         matchedReactions.add(entry.reaction);
       }

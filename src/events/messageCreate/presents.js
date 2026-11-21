@@ -20,7 +20,7 @@ module.exports = {
       amount = Math.floor(amount * 1.5);
     }
 
-    await Database.findOneAndUpdate(
+    await Database.updateOne(
       { userId },
       { $inc: { amount } },
       { upsert: true }

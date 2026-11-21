@@ -12,14 +12,14 @@ module.exports = {
     if (message.guild.id !== config.ids.guildId) return;
 
     const mentions = message.mentions?.members;
-    if (!mentions || mentions.filter((a) => !a.user.bot).size < 1) return;
+    if (!mentions?.some((member) => !member.user.bot)) return;
 
     for (const [, member] of mentions) {
       if (privacy.isOptedOut(member.id)) continue;
       if (!member.roles.cache.hasAny(...config.roles.lastPingAllowed)) continue;
       if (!message.channel.permissionsFor(member.id).has('ViewChannel')) continue;
 
-      await Database.findOneAndUpdate(
+      await Database.updateOne(
         { userId: member.id },
         {
           $push: {
@@ -38,7 +38,7 @@ module.exports = {
             }
           }
         },
-        { upsert: true, returnDocument: 'after' }
+        { upsert: true }
       );
     }
   },

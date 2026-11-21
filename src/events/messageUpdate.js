@@ -16,15 +16,13 @@ module.exports = {
     if (!privacy.canTrack(newMessage)) return;
 
     const client = newMessage.client;
-    let snipes = client.state.snipes.esnipes.get(oldMessage.channel.id) || [];
+    const snipes = client.state.snipes.esnipes.get(oldMessage.channel.id) || [];
+    const { author } = newMessage;
 
     snipes.unshift({
       oldContent: oldMessage.content || '*[no content]*',
       newContent: newMessage.content || '*[no content]*',
-      editedIn: newMessage.createdAt - oldMessage.editedAt,
-      member: newMessage.member,
-      author: newMessage.author,
-      msg: newMessage
+      author: { id: author.id, name: author.tag, iconURL: author.displayAvatarURL() }
     });
 
     if (snipes.length > 25) snipes.pop();

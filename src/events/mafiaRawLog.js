@@ -6,8 +6,7 @@ const logger = require('../utils/logger');
 const privacy = require('../database/services/privacyService');
 
 const logDir = path.join(process.cwd(), 'logs', 'mafia-raw');
-const mafiaChannelIds = new Set();
-const nonMafiaChannelIds = new Set();
+const channelFetches = new Map();
 let announcedPath = null;
 
 function getLogPath(date = new Date()) {
@@ -16,20 +15,19 @@ function getLogPath(date = new Date()) {
 }
 
 async function isMafiaChannel(client, channelId) {
-  if (mafiaChannelIds.has(channelId)) return true;
-  if (nonMafiaChannelIds.has(channelId)) return false;
   if (!client?.channels) return false;
 
-  const channel = client.channels.cache?.get(channelId) ||
-    await client.channels.fetch(channelId).catch(() => null);
+  const cached = client.channels.cache?.get(channelId);
+  if (cached) return cached.name === 'mafia';
 
-  if (channel?.name !== 'mafia') {
-    nonMafiaChannelIds.add(channelId);
-    return false;
+  let pending = channelFetches.get(channelId);
+  if (!pending) {
+    pending = client.channels.fetch(channelId)
+      .catch(() => null)
+      .finally(() => channelFetches.delete(channelId));
+    channelFetches.set(channelId, pending);
   }
-
-  mafiaChannelIds.add(channelId);
-  return true;
+  return (await pending)?.name === 'mafia';
 }
 
 function buildLogEntry(packet) {
