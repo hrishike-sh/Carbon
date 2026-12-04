@@ -120,7 +120,9 @@ test('Dank Memer item lookup credits quantity times market average to the origin
   await execute(donation);
   await execute(donation);
   assert.equal(replies.length, 1);
-  assert.match(replies[0].embeds[0].toJSON().description, /<\/item:1011560371171102762>.*\*\*Stuffed Reward Box\*\*/);
+  const prompt = replies[0].embeds[0].toJSON().description;
+  assert.match(prompt, /<\/item:1011560371171102762>.*\*\*Stuffed Reward Box\*\*/);
+  assert.match(prompt, /`pls item Stuffed Reward Box`/);
   assert.equal(replies[0].content, undefined);
 
   const lookup = {

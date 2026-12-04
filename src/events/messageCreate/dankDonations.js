@@ -77,7 +77,7 @@ async function promptForItemPrice(message, donorId, name, quantity) {
   await message.reply({
     embeds: [infoEmbed({
       title: 'Item Donation Pending',
-      description: `<@${donorId}>, use ${dankItemCommand} in this channel and select **${name}** so I can log your donation at Dank Memer’s market average.`
+      description: `<@${donorId}>, use ${dankItemCommand} in this channel and select **${name}**, or paste \`pls item ${name}\` here. I’ll log your donation at Dank Memer’s market average.`
     })],
     ...replyOptions(donorId, message.id)
   });
