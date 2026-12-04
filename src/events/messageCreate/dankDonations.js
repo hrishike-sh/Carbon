@@ -1,4 +1,4 @@
-const { ComponentType, InteractionType } = require('discord.js');
+const { ComponentType, InteractionType, SnowflakeUtil } = require('discord.js');
 const config = require('../../config');
 const PendingItem = require('../../database/models/pendingDankItemDonation');
 const donationService = require('../../database/services/donationService');
@@ -6,6 +6,7 @@ const { infoEmbed, successEmbed, warningEmbed } = require('../../utils/embeds');
 
 const pendingDonors = new Map();
 const MAX_PENDING_DONATIONS = 256;
+const dankItemCommand = '</item:1011560371171102762>';
 const coinDonation = /^Successfully donated \*\*⏣\s+([\d,]+)\*\*$/;
 const itemDonation = /^Successfully donated \*\*([\d,]+)\s+<a?:\w+:\d+>\s+([^\n`*]+)\*\*$/;
 const averageValue = /^Average Value: ⏣\s+([\d,]+)$/m;
@@ -43,16 +44,19 @@ function isDankMessage(message) {
     message.author?.id === config.ids.dankMemerBotId;
 }
 
-function getDonorId(message) {
-  if (!isDankMessage(message)) return;
+function getCommandInteraction(message, commandName) {
   const name = message.interaction?.commandName;
-  if (name && name !== 'serverevents donate') return;
+  if (name && name !== commandName) return;
 
   // A button update can carry component metadata alongside the original slash command.
-  for (const interaction of [message.interaction, message.interactionMetadata]) {
-    if (interaction?.type === InteractionType.ApplicationCommand &&
-        interaction.user && !interaction.user.bot) return interaction.user.id;
-  }
+  return [message.interaction, message.interactionMetadata].find(
+    (interaction) => interaction?.type === InteractionType.ApplicationCommand &&
+      interaction.user && !interaction.user.bot
+  );
+}
+
+function getDonorId(message) {
+  if (isDankMessage(message)) return getCommandInteraction(message, 'serverevents donate')?.user.id;
 }
 
 async function promptForItemPrice(message, donorId, name, quantity) {
@@ -73,28 +77,46 @@ async function promptForItemPrice(message, donorId, name, quantity) {
   await message.reply({
     embeds: [infoEmbed({
       title: 'Item Donation Pending',
-      description: `<@${donorId}>, run \`pls item ${name}\` in this channel so I can add your donation using Dank Memer’s market average.`
+      description: `<@${donorId}>, use ${dankItemCommand} in this channel and select **${name}** so I can log your donation at Dank Memer’s market average.`
     })],
     ...replyOptions(donorId, message.id)
   });
   await PendingItem.updateOne({ _id: message.id }, { $set: { prompted: true } });
 }
 
-async function creditItemPrice(message) {
-  const item = message.embeds.find((embed) => embed.url === 'https://dankmemer.lol/items' && embed.title);
-  if (!item) return;
+async function getItemLookup(message) {
+  if (message.reference?.messageId) {
+    const command = await message.fetchReference();
+    if (!command.author.bot && /^pls\s+item\s+\S/i.test(command.content.trim())) {
+      return { donorId: command.author.id, requestedAt: command.createdAt };
+    }
+    return;
+  }
 
-  const command = await message.fetchReference();
-  if (command.author.bot || !/^pls\s+item\s+\S/i.test(command.content.trim())) return;
+  const interaction = getCommandInteraction(message, 'item');
+  if (!interaction?.id) return;
+  const donorId = interaction.user.id;
+  // Modern interaction metadata omits the command name. The item card's button identifies its owner.
+  const hasMarketView = message.components?.some((row) => row.components?.some(
+    (button) => button.customId?.startsWith(`item-marketview:${donorId}:`)
+  ));
+  if (message.interaction?.commandName === 'item' || hasMarketView) {
+    return { donorId, requestedAt: new Date(SnowflakeUtil.timestampFrom(interaction.id)) };
+  }
+}
 
-  const donorId = command.author.id;
+async function creditItemPrice(message, item) {
+  const lookup = await getItemLookup(message);
+  if (!lookup) return;
+
+  const { donorId, requestedAt } = lookup;
   const donations = await PendingItem.find({
     guildId: message.guildId,
     channelId: message.channelId,
     donorId,
     itemKey: itemKey(item.title),
     credited: false,
-    confirmedAt: { $lte: command.createdAt }
+    confirmedAt: { $lte: requestedAt }
   }).sort({ confirmedAt: 1 });
   if (!donations.length) return;
 
@@ -131,7 +153,8 @@ async function creditItemPrice(message) {
 
 async function execute(message, previousMessage) {
   if (!isDankMessage(message)) return;
-  if (message.reference?.messageId && message.embeds?.length) return creditItemPrice(message);
+  const itemCard = message.embeds?.find((embed) => embed.url === 'https://dankmemer.lol/items' && embed.title);
+  if (itemCard) return creditItemPrice(message, itemCard);
 
   const text = [message.content, ...textDisplays(message.components)]
     .filter(Boolean).map((content) => content.trim());

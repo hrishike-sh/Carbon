@@ -120,7 +120,7 @@ test('Dank Memer item lookup credits quantity times market average to the origin
   await execute(donation);
   await execute(donation);
   assert.equal(replies.length, 1);
-  assert.match(replies[0].embeds[0].toJSON().description, /`pls item Stuffed Reward Box`/);
+  assert.match(replies[0].embeds[0].toJSON().description, /<\/item:1011560371171102762>.*\*\*Stuffed Reward Box\*\*/);
   assert.equal(replies[0].content, undefined);
 
   const lookup = {
@@ -152,7 +152,23 @@ test('Dank Memer item lookup credits quantity times market average to the origin
   assert.equal(adjust.mock.callCount(), 0);
   assert.equal(replies[1].embeds[0].toJSON().title, 'Item Donation Pending');
 
-  await execute({ ...lookup, fetchReference: async () => command });
+  const slash = {
+    ...lookup,
+    reference: undefined,
+    interactionMetadata: {
+      id: '1578336500787974154',
+      type: InteractionType.ApplicationCommand,
+      user: { id: donorId }
+    },
+    components: [{
+      type: ComponentType.ActionRow,
+      components: [{ type: ComponentType.Button, customId: `item-marketview:${donorId}:325` }]
+    }]
+  };
+  await execute({ ...slash, components: [] });
+  assert.equal(adjust.mock.callCount(), 0);
+  await execute(slash);
+  await execute(slash);
   await execute({ ...lookup, fetchReference: async () => command });
   assert.equal(adjust.mock.callCount(), 1);
   assert.equal(confirmations.length, 1);
