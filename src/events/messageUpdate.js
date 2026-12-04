@@ -1,4 +1,5 @@
 const privacy = require('../database/services/privacyService');
+const dankDonations = require('./messageCreate/dankDonations');
 
 module.exports = {
   name: 'messageUpdate',
@@ -6,13 +7,14 @@ module.exports = {
   async execute(oldMessage, newMessage) {
     if (newMessage.partial) {
       try {
-        await newMessage.fetch();
+        newMessage = await newMessage.fetch();
       } catch {
         return;
       }
     }
 
-    if (!newMessage.author || newMessage.author.bot) return;
+    if (newMessage.author?.bot) return dankDonations.execute(newMessage, oldMessage);
+    if (!newMessage.author) return;
     if (!privacy.canTrack(newMessage)) return;
 
     const client = newMessage.client;

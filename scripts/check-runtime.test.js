@@ -9,6 +9,59 @@ const logger = require('../src/utils/logger');
 const { editMessageSafely } = require('../src/utils/messages');
 const pingRole = require('../src/slash-commands/mods/ping-role');
 
+test('Dank Memer processing edits preserve the donor until success without adding twice', async (t) => {
+  const config = require('../src/config');
+  const donationService = require('../src/database/services/donationService');
+  const messageUpdate = require('../src/events/messageUpdate');
+  const { ComponentType, InteractionType } = require('discord.js');
+  const donorId = '123456789012345678';
+  const messageId = '1678330616947019787';
+  const replies = [];
+  const receipts = new Set();
+  const adjust = t.mock.method(donationService, 'adjustMainDonation', async (userId, guildId, amount, id) => {
+    assert.deepEqual([userId, guildId, amount, id], [donorId, config.guildId, 1000, messageId]);
+    if (receipts.has(id)) return null;
+    receipts.add(id);
+    return { messages: 3000 };
+  });
+  const base = {
+    id: messageId,
+    guildId: config.guildId,
+    author: { id: config.ids.dankMemerBotId, bot: true },
+    async reply(options) { replies.push(options); }
+  };
+  const pending = {
+    ...base,
+    components: [{ type: ComponentType.TextDisplay, content: '### Pending Confirmation' }],
+    interaction: {
+      type: InteractionType.ApplicationCommand,
+      commandName: 'serverevents donate',
+      user: { id: donorId }
+    }
+  };
+  const processing = {
+    ...base,
+    components: [{ type: ComponentType.TextDisplay, content: 'Processing…' }],
+    interactionMetadata: { type: InteractionType.MessageComponent, user: { id: '987654321098765432' } }
+  };
+  const success = {
+    ...base,
+    components: [{ type: ComponentType.Container, components: [
+      { type: ComponentType.TextDisplay, content: 'Successfully donated **⏣ 1,000**' }
+    ] }]
+  };
+
+  await messageUpdate.execute(pending, processing);
+  assert.equal(adjust.mock.callCount(), 0);
+  assert.equal(replies.length, 0);
+  await messageUpdate.execute(processing, { partial: true, fetch: async () => success });
+  await messageUpdate.execute(pending, success);
+  assert.equal(adjust.mock.callCount(), 2);
+  assert.equal(receipts.size, 1);
+  assert.equal(replies.length, 1);
+  assert.match(replies[0].content, /Added \*\*⏣ 1,000\*\*.*\n.*Total donated.*⏣ 3,000/);
+});
+
 test('mafia ping acknowledges the command, announces the event, and has its own cooldown', async (t) => {
   let now = Date.now();
   t.mock.method(Date, 'now', () => now);

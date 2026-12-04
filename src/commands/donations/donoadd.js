@@ -1,4 +1,4 @@
-const DATABASE = require('../../database/models/main_dono');
+const donationService = require('../../database/services/donationService');
 const config = require('../../config');
 const { parseAmount } = require('../../utils/validators');
 const { Theme } = require('../../utils/embeds');
@@ -26,13 +26,11 @@ module.exports = {
     if (!amount || !parseAmount(amount)) return message.reply(eg);
 
     amount = parseAmount(amount);
-    let dbUser = await DATABASE.findOne({ userID: userId, guildID: message.guild.id });
-    if (!dbUser) {
-      dbUser = new DATABASE({ userID: userId, guildID: message.guild.id });
-    }
-    if (['add', '+'].includes(action)) {
-      dbUser.messages += amount;
-      await dbUser.save();
+    const adding = ['add', '+'].includes(action);
+    const dbUser = await donationService.adjustMainDonation(
+      userId, message.guild.id, adding ? amount : -amount
+    );
+    if (adding) {
       return message.reply({
         embeds: [
           {
@@ -44,8 +42,6 @@ module.exports = {
         ]
       });
     } else {
-      dbUser.messages -= amount;
-      await dbUser.save();
       return message.reply({
         embeds: [
           {

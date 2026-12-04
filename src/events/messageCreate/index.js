@@ -2,9 +2,11 @@ const config = require('../../config');
 const logger = require('../../utils/logger');
 const settingsService = require('../../database/services/settingsService');
 const privacy = require('../../database/services/privacyService');
+const dankDonations = require('./dankDonations');
 const trackedHandlers = new Set(['highlight', 'autoreact', 'afk', 'lastping', 'mafia']);
 
 const handlers = [
+  { name: 'dankDonations', execute: (message) => dankDonations.execute(message), acceptsBotMessages: true },
   { name: 'highlight', execute: require('./highlight').execute },
   { name: 'autoreact', execute: require('./autoreact').execute },
   { name: 'afk', execute: require('./afk').execute },
