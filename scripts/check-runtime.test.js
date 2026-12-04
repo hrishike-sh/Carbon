@@ -120,8 +120,8 @@ test('Dank Memer item lookup credits quantity times market average to the origin
   await execute(donation);
   await execute(donation);
   assert.equal(replies.length, 1);
-  assert.match(replies[0].content, /`pls item Stuffed Reward Box`/);
-  assert.equal(replies[0].embeds, undefined);
+  assert.match(replies[0].embeds[0].toJSON().description, /`pls item Stuffed Reward Box`/);
+  assert.equal(replies[0].content, undefined);
 
   const lookup = {
     ...base,
@@ -150,14 +150,16 @@ test('Dank Memer item lookup credits quantity times market average to the origin
     fetchReference: async () => command
   });
   assert.equal(adjust.mock.callCount(), 0);
-  assert.match(replies[1].content, /still pending/);
+  assert.equal(replies[1].embeds[0].toJSON().title, 'Item Donation Pending');
 
   await execute({ ...lookup, fetchReference: async () => command });
   await execute({ ...lookup, fetchReference: async () => command });
   assert.equal(adjust.mock.callCount(), 1);
   assert.equal(confirmations.length, 1);
   assert.equal(confirmations[0].reply.messageReference, donationId);
-  assert.match(confirmations[0].content, /⏣ 8,000,000,000.*⏣ 4,000,000,000 each.*\n.*⏣ 8,000,000,100/);
+  const receipt = confirmations[0].embeds[0].toJSON();
+  assert.equal(receipt.color, 0x57f287);
+  assert.match(receipt.description, /⏣ 8,000,000,000.*⏣ 4,000,000,000 each.*\n.*⏣ 8,000,000,100/);
 });
 
 test('mafia ping acknowledges the command, announces the event, and has its own cooldown', async (t) => {

@@ -2,7 +2,7 @@ const { ComponentType, InteractionType } = require('discord.js');
 const config = require('../../config');
 const PendingItem = require('../../database/models/pendingDankItemDonation');
 const donationService = require('../../database/services/donationService');
-const { successEmbed } = require('../../utils/embeds');
+const { infoEmbed, successEmbed, warningEmbed } = require('../../utils/embeds');
 
 const pendingDonors = new Map();
 const MAX_PENDING_DONATIONS = 256;
@@ -71,7 +71,10 @@ async function promptForItemPrice(message, donorId, name, quantity) {
   if (pending.prompted || pending.credited) return;
 
   await message.reply({
-    content: `<@${donorId}>, run \`pls item ${name}\` in this channel so I can add your donation using Dank Memer’s market average.`,
+    embeds: [infoEmbed({
+      title: 'Item Donation Pending',
+      description: `<@${donorId}>, run \`pls item ${name}\` in this channel so I can add your donation using Dank Memer’s market average.`
+    })],
     ...replyOptions(donorId, message.id)
   });
   await PendingItem.updateOne({ _id: message.id }, { $set: { prompted: true } });
@@ -102,7 +105,10 @@ async function creditItemPrice(message) {
     const amount = price * donation.quantity;
     if (!Number.isSafeInteger(amount) || amount <= 0) {
       await message.reply({
-        content: `<@${donorId}>, this lookup didn’t provide a market average I can use. Your donation is still pending.`,
+        embeds: [warningEmbed({
+          title: 'Item Donation Pending',
+          description: `<@${donorId}>, this lookup didn’t provide a market average I can use.`
+        })],
         ...replyOptions(donorId, message.id)
       });
       return;
@@ -112,8 +118,11 @@ async function creditItemPrice(message) {
     await PendingItem.updateOne({ _id: donation.id }, { $set: { credited: true } });
     if (!balance) continue;
     await message.channel.send({
-      content: `<@${donorId}>, added **${formatCoins(amount)}** for **${donation.quantity.toLocaleString('en-US')} × ${item.title}** at **${formatCoins(price)} each**.\n` +
-        `**Total donated** · ${formatCoins(balance.messages)}`,
+      embeds: [successEmbed({
+        title: 'Donation Logged',
+        description: `<@${donorId}>, added **${formatCoins(amount)}** for **${donation.quantity.toLocaleString('en-US')} × ${item.title}** at **${formatCoins(price)} each**.\n` +
+          `**Total donated** · ${formatCoins(balance.messages)}`
+      })],
       reply: { messageReference: donation.id, failIfNotExists: false },
       ...replyOptions(donorId, `item:${donation.id}`)
     });
@@ -166,7 +175,10 @@ async function execute(message, previousMessage) {
       await promptForItemPrice(message, donorId, item[2].trim(), quantity);
     } else {
       await message.reply({
-        content: `<@${donorId}>, please ping a staff member to log this donation.`,
+        embeds: [warningEmbed({
+          title: 'Manual Logging Needed',
+          description: `<@${donorId}>, please ping a staff member to log this donation.`
+        })],
         ...replyOptions(donorId, message.id)
       });
     }
