@@ -18,16 +18,25 @@ test('Dank Memer processing edits preserve the donor until success without addin
   const messageId = '1678330616947019787';
   const replies = [];
   const receipts = new Set();
+  const heldRoles = new Set(config.roles.donationMilestones.slice(0, -1).map(({ roleId }) => roleId));
+  const addedRoles = [];
   const adjust = t.mock.method(donationService, 'adjustMainDonation', async (userId, guildId, amount, id) => {
     assert.deepEqual([userId, guildId, amount, id], [donorId, config.guildId, 1000, messageId]);
     if (receipts.has(id)) return null;
     receipts.add(id);
-    return { messages: 3000 };
+    return { messages: 10_000_000_000 };
   });
   const base = {
     id: messageId,
     guildId: config.guildId,
     author: { id: config.ids.dankMemerBotId, bot: true },
+    guild: { members: {
+      async fetch({ user, force }) {
+        assert.equal(user, donorId);
+        assert.equal(force, true);
+        return { roles: { cache: heldRoles, async add(roleId) { addedRoles.push(roleId); } } };
+      }
+    } },
     async reply(options) { replies.push(options); }
   };
   const pending = {
@@ -61,7 +70,11 @@ test('Dank Memer processing edits preserve the donor until success without addin
   assert.equal(replies.length, 1);
   const receipt = replies[0].embeds[0].toJSON();
   assert.equal(receipt.color, 0x57f287);
-  assert.match(receipt.description, /Added \*\*⏣ 1,000\*\*.*\n.*Total donated.*⏣ 3,000/);
+  assert.match(receipt.description, /Added \*\*⏣ 1,000\*\*.*\n.*Total donated.*⏣ 10,000,000,000/);
+  assert.deepEqual(addedRoles, ['1198705172432568370']);
+  assert.deepEqual(receipt.fields, [{
+    name: 'Milestone Role Added', value: '<@&1198705172432568370>'
+  }]);
 });
 
 test('Dank Memer item lookup credits quantity times market average to the original donor', async (t) => {
@@ -76,6 +89,8 @@ test('Dank Memer item lookup credits quantity times market average to the origin
   const confirmedAt = new Date('2026-12-04T08:45:00Z');
   const replies = [];
   const confirmations = [];
+  const addedRoles = [];
+  const existingRoles = new Set(['826196972167757875']);
   let pending;
   t.mock.method(PendingItem, 'findOneAndUpdate', async ({ _id }, { $setOnInsert }) => {
     pending ??= { id: _id, credited: false, ...$setOnInsert };
@@ -101,6 +116,11 @@ test('Dank Memer item lookup credits quantity times market average to the origin
     guildId: config.guildId,
     channelId,
     author: { id: config.ids.dankMemerBotId, bot: true },
+    guild: { members: {
+      async fetch() {
+        return { roles: { cache: existingRoles, async add(roleId) { addedRoles.push(roleId); } } };
+      }
+    } },
     async reply(options) { replies.push(options); }
   };
   const donation = {
@@ -178,6 +198,14 @@ test('Dank Memer item lookup credits quantity times market average to the origin
   const receipt = confirmations[0].embeds[0].toJSON();
   assert.equal(receipt.color, 0x57f287);
   assert.match(receipt.description, /⏣ 8,000,000,000.*⏣ 4,000,000,000 each.*\n.*⏣ 8,000,000,100/);
+  assert.deepEqual(addedRoles, [
+    '826197222751862877', '826197396002177044', '826197648927227944',
+    '826197829126979635', '876460154705555487'
+  ]);
+  assert.deepEqual(receipt.fields, [{
+    name: 'Milestone Roles Added',
+    value: addedRoles.map((id) => `<@&${id}>`).join('\n')
+  }]);
 });
 
 test('mafia ping acknowledges the command, announces the event, and has its own cooldown', async (t) => {

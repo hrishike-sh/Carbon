@@ -3,8 +3,10 @@ const config = require('../../config');
 const PendingItem = require('../../database/models/pendingDankItemDonation');
 const donationService = require('../../database/services/donationService');
 const { infoEmbed, successEmbed, warningEmbed } = require('../../utils/embeds');
+const logger = require('../../utils/logger');
 
 const pendingDonors = new Map();
+const milestoneUpdates = new Map();
 const MAX_PENDING_DONATIONS = 256;
 const dankItemCommand = '</item:1011560371171102762>';
 const coinDonation = /^Successfully donated \*\*⏣\s+([\d,]+)\*\*$/;
@@ -30,6 +32,49 @@ function replyOptions(donorId, nonce) {
     nonce,
     enforceNonce: true
   };
+}
+
+async function grantMilestoneRoles(guild, donorId, total) {
+  const eligible = config.roles.donationMilestones.filter((milestone) => milestone.total <= total);
+  if (!guild || !eligible.length) return [];
+
+  const previous = milestoneUpdates.get(donorId) ?? Promise.resolve();
+  const current = previous.then(async () => {
+    const member = await guild.members.fetch({ user: donorId, force: true }).catch((error) => {
+      logger.warn(`Could not fetch donor ${donorId} for milestone roles`, error);
+    });
+    if (!member) return [];
+
+    const added = [];
+    for (const { roleId } of eligible) {
+      if (member.roles.cache.has(roleId)) continue;
+      try {
+        await member.roles.add(roleId, 'Reached a donation milestone');
+        added.push(roleId);
+      } catch (error) {
+        logger.warn(`Could not grant donation role ${roleId} to donor ${donorId}`, error);
+      }
+    }
+    return added;
+  });
+  milestoneUpdates.set(donorId, current);
+  try {
+    return await current;
+  } finally {
+    if (milestoneUpdates.get(donorId) === current) milestoneUpdates.delete(donorId);
+  }
+}
+
+async function donationReceipt(guild, donorId, total, summary) {
+  const roles = await grantMilestoneRoles(guild, donorId, total);
+  return successEmbed({
+    title: 'Donation Logged',
+    description: `${summary}\n**Total donated** · ${formatCoins(total)}`,
+    fields: roles.length ? [{
+      name: roles.length === 1 ? 'Milestone Role Added' : 'Milestone Roles Added',
+      value: roles.map((roleId) => `<@&${roleId}>`).join('\n')
+    }] : undefined
+  });
 }
 
 function* textDisplays(components) {
@@ -139,12 +184,12 @@ async function creditItemPrice(message, item) {
     const balance = await donationService.adjustMainDonation(donorId, message.guildId, amount, donation.id);
     await PendingItem.updateOne({ _id: donation.id }, { $set: { credited: true } });
     if (!balance) continue;
+    const receipt = await donationReceipt(
+      message.guild, donorId, balance.messages,
+      `<@${donorId}>, added **${formatCoins(amount)}** for **${donation.quantity.toLocaleString('en-US')} × ${item.title}** at **${formatCoins(price)} each**.`
+    );
     await message.channel.send({
-      embeds: [successEmbed({
-        title: 'Donation Logged',
-        description: `<@${donorId}>, added **${formatCoins(amount)}** for **${donation.quantity.toLocaleString('en-US')} × ${item.title}** at **${formatCoins(price)} each**.\n` +
-          `**Total donated** · ${formatCoins(balance.messages)}`
-      })],
+      embeds: [receipt],
       reply: { messageReference: donation.id, failIfNotExists: false },
       ...replyOptions(donorId, `item:${donation.id}`)
     });
@@ -183,12 +228,12 @@ async function execute(message, previousMessage) {
       pendingDonors.delete(message.id);
       return;
     }
+    const receipt = await donationReceipt(
+      message.guild, donorId, donation.messages,
+      `Added **${formatCoins(amount)}** to <@${donorId}>'s donations.`
+    );
     await message.reply({
-      embeds: [successEmbed({
-        title: 'Donation Logged',
-        description: `Added **${formatCoins(amount)}** to <@${donorId}>'s donations.\n` +
-          `**Total donated** · ${formatCoins(donation.messages)}`
-      })],
+      embeds: [receipt],
       ...replyOptions(donorId, message.id)
     });
   } else {
