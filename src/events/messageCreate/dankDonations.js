@@ -1,9 +1,35 @@
 const { ComponentType, InteractionType } = require('discord.js');
 const config = require('../../config');
+const PendingItem = require('../../database/models/pendingDankItemDonation');
 const donationService = require('../../database/services/donationService');
+const { successEmbed } = require('../../utils/embeds');
 
 const pendingDonors = new Map();
 const MAX_PENDING_DONATIONS = 256;
+const coinDonation = /^Successfully donated \*\*⏣\s+([\d,]+)\*\*$/;
+const itemDonation = /^Successfully donated \*\*([\d,]+)\s+<a?:\w+:\d+>\s+([^\n`*]+)\*\*$/;
+const averageValue = /^Average Value: ⏣\s+([\d,]+)$/m;
+
+function numberFrom(text) {
+  if (!/^(?:[1-9]\d*|[1-9]\d{0,2}(?:,\d{3})+)$/.test(text)) return NaN;
+  return Number(text.replaceAll(',', ''));
+}
+
+function itemKey(name) {
+  return name.trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function formatCoins(amount) {
+  return `⏣ ${amount.toLocaleString('en-US')}`;
+}
+
+function replyOptions(donorId, nonce) {
+  return {
+    allowedMentions: { users: [donorId], repliedUser: false },
+    nonce,
+    enforceNonce: true
+  };
+}
 
 function* textDisplays(components) {
   for (const component of components) {
@@ -29,8 +55,74 @@ function getDonorId(message) {
   }
 }
 
+async function promptForItemPrice(message, donorId, name, quantity) {
+  const pending = await PendingItem.findOneAndUpdate(
+    { _id: message.id },
+    { $setOnInsert: {
+      guildId: message.guildId,
+      channelId: message.channelId,
+      donorId,
+      itemKey: itemKey(name),
+      quantity,
+      confirmedAt: new Date(message.editedTimestamp ?? message.createdTimestamp)
+    } },
+    { upsert: true, returnDocument: 'after' }
+  );
+  if (pending.prompted || pending.credited) return;
+
+  await message.reply({
+    content: `<@${donorId}>, run \`pls item ${name}\` in this channel so I can add your donation using Dank Memer’s market average.`,
+    ...replyOptions(donorId, message.id)
+  });
+  await PendingItem.updateOne({ _id: message.id }, { $set: { prompted: true } });
+}
+
+async function creditItemPrice(message) {
+  const item = message.embeds.find((embed) => embed.url === 'https://dankmemer.lol/items' && embed.title);
+  if (!item) return;
+
+  const command = await message.fetchReference();
+  if (command.author.bot || !/^pls\s+item\s+\S/i.test(command.content.trim())) return;
+
+  const donorId = command.author.id;
+  const donations = await PendingItem.find({
+    guildId: message.guildId,
+    channelId: message.channelId,
+    donorId,
+    itemKey: itemKey(item.title),
+    credited: false,
+    confirmedAt: { $lte: command.createdAt }
+  }).sort({ confirmedAt: 1 });
+  if (!donations.length) return;
+
+  const market = item.fields.find((field) => field.name === 'Market');
+  const average = averageValue.exec(market?.value ?? '');
+  const price = average && numberFrom(average[1]);
+  for (const donation of donations) {
+    const amount = price * donation.quantity;
+    if (!Number.isSafeInteger(amount) || amount <= 0) {
+      await message.reply({
+        content: `<@${donorId}>, this lookup didn’t provide a market average I can use. Your donation is still pending.`,
+        ...replyOptions(donorId, message.id)
+      });
+      return;
+    }
+
+    const balance = await donationService.adjustMainDonation(donorId, message.guildId, amount, donation.id);
+    await PendingItem.updateOne({ _id: donation.id }, { $set: { credited: true } });
+    if (!balance) continue;
+    await message.channel.send({
+      content: `<@${donorId}>, added **${formatCoins(amount)}** for **${donation.quantity.toLocaleString('en-US')} × ${item.title}** at **${formatCoins(price)} each**.\n` +
+        `**Total donated** · ${formatCoins(balance.messages)}`,
+      reply: { messageReference: donation.id, failIfNotExists: false },
+      ...replyOptions(donorId, `item:${donation.id}`)
+    });
+  }
+}
+
 async function execute(message, previousMessage) {
   if (!isDankMessage(message)) return;
+  if (message.reference?.messageId && message.embeds?.length) return creditItemPrice(message);
 
   const text = [message.content, ...textDisplays(message.components)]
     .filter(Boolean).map((content) => content.trim());
@@ -49,10 +141,8 @@ async function execute(message, previousMessage) {
     return;
   }
 
-  const coins = /^Successfully donated \*\*⏣\s+([1-9]\d*|[1-9]\d{0,2}(?:,\d{3})+)\*\*$/
-    .exec(confirmation);
-  const amount = coins && Number(coins[1].replaceAll(',', ''));
-  let content;
+  const coins = coinDonation.exec(confirmation);
+  const amount = coins && numberFrom(coins[1]);
   if (Number.isSafeInteger(amount)) {
     const donation = await donationService.adjustMainDonation(
       donorId, message.guildId, amount, message.id
@@ -61,18 +151,27 @@ async function execute(message, previousMessage) {
       pendingDonors.delete(message.id);
       return;
     }
-    content = `Added **⏣ ${amount.toLocaleString('en-US')}** to <@${donorId}>'s donations.\n` +
-      `**Total donated** · ⏣ ${donation.messages.toLocaleString('en-US')}`;
+    await message.reply({
+      embeds: [successEmbed({
+        title: 'Donation Logged',
+        description: `Added **${formatCoins(amount)}** to <@${donorId}>'s donations.\n` +
+          `**Total donated** · ${formatCoins(donation.messages)}`
+      })],
+      ...replyOptions(donorId, message.id)
+    });
   } else {
-    content = `<@${donorId}>, please ping a staff member to log this donation.`;
+    const item = itemDonation.exec(confirmation);
+    const quantity = item && numberFrom(item[1]);
+    if (Number.isSafeInteger(quantity)) {
+      await promptForItemPrice(message, donorId, item[2].trim(), quantity);
+    } else {
+      await message.reply({
+        content: `<@${donorId}>, please ping a staff member to log this donation.`,
+        ...replyOptions(donorId, message.id)
+      });
+    }
   }
 
-  await message.reply({
-    content,
-    allowedMentions: { users: [donorId], repliedUser: false },
-    nonce: message.id,
-    enforceNonce: true
-  });
   pendingDonors.delete(message.id);
 }
 

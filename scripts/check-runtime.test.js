@@ -59,7 +59,105 @@ test('Dank Memer processing edits preserve the donor until success without addin
   assert.equal(adjust.mock.callCount(), 2);
   assert.equal(receipts.size, 1);
   assert.equal(replies.length, 1);
-  assert.match(replies[0].content, /Added \*\*⏣ 1,000\*\*.*\n.*Total donated.*⏣ 3,000/);
+  const receipt = replies[0].embeds[0].toJSON();
+  assert.equal(receipt.color, 0x57f287);
+  assert.match(receipt.description, /Added \*\*⏣ 1,000\*\*.*\n.*Total donated.*⏣ 3,000/);
+});
+
+test('Dank Memer item lookup credits quantity times market average to the original donor', async (t) => {
+  const config = require('../src/config');
+  const PendingItem = require('../src/database/models/pendingDankItemDonation');
+  const donationService = require('../src/database/services/donationService');
+  const { execute } = require('../src/events/messageCreate/dankDonations');
+  const { ComponentType, InteractionType } = require('discord.js');
+  const donorId = '123456789012345678';
+  const donationId = '1578331000000000001';
+  const channelId = '833727597057802240';
+  const confirmedAt = new Date('2026-12-04T08:45:00Z');
+  const replies = [];
+  const confirmations = [];
+  let pending;
+  t.mock.method(PendingItem, 'findOneAndUpdate', async ({ _id }, { $setOnInsert }) => {
+    pending ??= { id: _id, credited: false, ...$setOnInsert };
+    return pending;
+  });
+  t.mock.method(PendingItem, 'updateOne', async ({ _id }, { $set }) => {
+    assert.equal(_id, donationId);
+    Object.assign(pending, $set);
+  });
+  t.mock.method(PendingItem, 'find', (filter) => ({
+    sort: async () => {
+      const { confirmedAt: time, ...match } = filter;
+      const matching = Object.entries(match).every(([key, value]) => pending[key] === value);
+      return matching && pending.confirmedAt <= time.$lte ? [pending] : [];
+    }
+  }));
+  const adjust = t.mock.method(donationService, 'adjustMainDonation', async (...args) => {
+    assert.deepEqual(args, [donorId, config.guildId, 8_000_000_000, donationId]);
+    return { messages: 8_000_000_100 };
+  });
+
+  const base = {
+    guildId: config.guildId,
+    channelId,
+    author: { id: config.ids.dankMemerBotId, bot: true },
+    async reply(options) { replies.push(options); }
+  };
+  const donation = {
+    ...base,
+    id: donationId,
+    editedTimestamp: confirmedAt.getTime(),
+    interaction: {
+      type: InteractionType.ApplicationCommand,
+      commandName: 'serverevents donate',
+      user: { id: donorId }
+    },
+    components: [{
+      type: ComponentType.TextDisplay,
+      content: 'Successfully donated **2 <:StuffedRewardBox:1104051730456510524> Stuffed Reward Box**'
+    }]
+  };
+  await execute(donation);
+  await execute(donation);
+  assert.equal(replies.length, 1);
+  assert.match(replies[0].content, /`pls item Stuffed Reward Box`/);
+  assert.equal(replies[0].embeds, undefined);
+
+  const lookup = {
+    ...base,
+    id: '1578331698070945884',
+    reference: { messageId: '1578331697156456469' },
+    embeds: [{
+      title: 'Stuffed Reward Box',
+      url: 'https://dankmemer.lol/items',
+      fields: [
+        { name: 'Net Value', value: '⏣ 10,000,000' },
+        { name: 'Market', value: 'Average Value: ⏣ 4,000,000,000\nActive Offers: 26 buy, 17 sell' }
+      ]
+    }],
+    channel: { async send(options) { confirmations.push(options); } }
+  };
+  const command = {
+    author: { id: donorId },
+    content: 'Pls item stuffedrew',
+    createdAt: new Date('2026-12-04T08:46:40Z')
+  };
+  await execute({ ...lookup, fetchReference: async () => ({ ...command, author: { id: '987654321012345678' } }) });
+  await execute({ ...lookup, fetchReference: async () => ({ ...command, createdAt: new Date(0) }) });
+  await execute({
+    ...lookup,
+    embeds: [{ ...lookup.embeds[0], fields: lookup.embeds[0].fields.slice(0, 1) }],
+    fetchReference: async () => command
+  });
+  assert.equal(adjust.mock.callCount(), 0);
+  assert.match(replies[1].content, /still pending/);
+
+  await execute({ ...lookup, fetchReference: async () => command });
+  await execute({ ...lookup, fetchReference: async () => command });
+  assert.equal(adjust.mock.callCount(), 1);
+  assert.equal(confirmations.length, 1);
+  assert.equal(confirmations[0].reply.messageReference, donationId);
+  assert.match(confirmations[0].content, /⏣ 8,000,000,000.*⏣ 4,000,000,000 each.*\n.*⏣ 8,000,000,100/);
 });
 
 test('mafia ping acknowledges the command, announces the event, and has its own cooldown', async (t) => {
