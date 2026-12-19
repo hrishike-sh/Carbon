@@ -17,6 +17,9 @@ module.exports = {
     if (!role) {
       return message.reply('Please specify a role to add.');
     }
+    if (role.comparePositionTo(message.member.roles.highest) > 0) {
+      return message.reply('You cannot add a role above your highest role.');
+    }
 
     const users =
       message.mentions.users.size > 0
