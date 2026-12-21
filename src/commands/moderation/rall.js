@@ -1,8 +1,9 @@
 const { PermissionFlagsBits } = require('discord.js');
 const { setTimeout: delay } = require('node:timers/promises');
 
+const { spacing, payload, progress, report, results } = require('../../utils/roleProgress');
+
 const activeGuilds = new Set();
-const spacing = 500;
 
 async function holders(guild, role) {
   const members = [];
@@ -15,13 +16,6 @@ async function holders(guild, role) {
     if (page.size < 1000) return members;
     after = page.lastKey();
   }
-}
-
-function progress(removed, left) {
-  const total = removed + left;
-  const filled = total ? Math.floor(10 * removed / total) : 10;
-  const bar = '▰'.repeat(filled) + '▱'.repeat(10 - filled);
-  return `${bar} ${removed}/${total} · ${left} left`;
 }
 
 module.exports = {
@@ -49,22 +43,9 @@ module.exports = {
 
     activeGuilds.add(guild.id);
     const runStarted = Date.now();
-    const payload = description => ({
-      embeds: [{ description }],
-      allowedMentions: { parse: [], repliedUser: false }
-    });
     let status;
     let done = 0;
     let failed = 0;
-    const results = () => {
-      const seconds = Math.floor((Date.now() - runStarted) / 1000);
-      const duration = [
-        seconds >= 3600 && `${Math.floor(seconds / 3600)}h`,
-        seconds >= 60 && `${Math.floor(seconds / 60) % 60}m`,
-        seconds ? `${seconds % 60}s` : 'under 1s'
-      ].filter(Boolean).join(' ');
-      return `${done - failed} removed${failed ? ` · ${failed} failed` : ''} · Took ${duration}`;
-    };
     try {
       status = await message.reply(payload('Scanning server members…'));
       const targets = await holders(guild, role);
@@ -73,12 +54,7 @@ module.exports = {
       let lastUpdate = 0;
       for (const target of targets) {
         if (Date.now() - lastUpdate >= 5000) {
-          const now = Date.now();
-          const average = done ? Math.max(spacing, (now - started) / done) : spacing;
-          const finish = Math.ceil((now + (total - done) * average) / 1000);
-          const removed = done - failed;
-          const report = `${progress(removed, total - removed)}\n<t:${finish}:R>`;
-          await status.edit(payload(report)).catch(() => {});
+          await status.edit(payload(report(done - failed, done, total, started))).catch(() => {});
           lastUpdate = Date.now();
         }
         if (!guild.roles.cache.has(id) || !role.editable ||
@@ -105,12 +81,12 @@ module.exports = {
         await status.edit(payload(progress(done - failed, total - done + failed))).catch(() => {});
         remaining = (await holders(guild, role)).length;
       }
-      const summary = payload(`${progress(Math.max(0, total - remaining), remaining)}\n${results()}`);
+      const summary = payload(`${progress(Math.max(0, total - remaining), remaining)}\n${results(done, failed, 'removed', runStarted)}`);
       await status.edit(summary).catch(() => message.reply(summary));
     } catch (error) {
       if (!status) throw error;
       console.error('fh rall failed', error);
-      const notice = payload(`Stopped. Could not verify the remaining count.\n${results()}`);
+      const notice = payload(`Stopped. Could not verify the remaining count.\n${results(done, failed, 'removed', runStarted)}`);
       await status.edit(notice).catch(() => message.reply(notice));
     } finally {
       activeGuilds.delete(guild.id);
