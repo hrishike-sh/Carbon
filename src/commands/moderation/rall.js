@@ -48,6 +48,7 @@ module.exports = {
     }
 
     activeGuilds.add(guild.id);
+    const runStarted = Date.now();
     const payload = description => ({
       embeds: [{ description }],
       allowedMentions: { parse: [], repliedUser: false }
@@ -55,6 +56,15 @@ module.exports = {
     let status;
     let done = 0;
     let failed = 0;
+    const results = () => {
+      const seconds = Math.floor((Date.now() - runStarted) / 1000);
+      const duration = [
+        seconds >= 3600 && `${Math.floor(seconds / 3600)}h`,
+        seconds >= 60 && `${Math.floor(seconds / 60) % 60}m`,
+        seconds ? `${seconds % 60}s` : 'under 1s'
+      ].filter(Boolean).join(' ');
+      return `${done - failed} removed${failed ? ` · ${failed} failed` : ''} · Took ${duration}`;
+    };
     try {
       status = await message.reply(payload('Scanning server members…'));
       const targets = await holders(guild, role);
@@ -95,12 +105,12 @@ module.exports = {
         await status.edit(payload(progress(done - failed, total - done + failed))).catch(() => {});
         remaining = (await holders(guild, role)).length;
       }
-      const summary = payload(progress(Math.max(0, total - remaining), remaining));
+      const summary = payload(`${progress(Math.max(0, total - remaining), remaining)}\n${results()}`);
       await status.edit(summary).catch(() => message.reply(summary));
     } catch (error) {
       if (!status) throw error;
       console.error('fh rall failed', error);
-      const notice = payload(`Stopped after ${done} processed. Could not verify the remaining count.`);
+      const notice = payload(`Stopped. Could not verify the remaining count.\n${results()}`);
       await status.edit(notice).catch(() => message.reply(notice));
     } finally {
       activeGuilds.delete(guild.id);

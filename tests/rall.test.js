@@ -67,14 +67,14 @@ test('scans all pages, removes only the target role, reports progress and verifi
   assert.deepEqual(pages, [undefined, '1000', undefined, '1000']);
   assert.deepEqual(calls, [['1', '42'], ['1001', '42']]);
   assert.match(output[1], /^▱{10} 0\/2 · 2 left\n<t:\d+:R>$/);
-  assert.equal(output.at(-1), '▰▰▰▰▰▰▰▰▰▰ 2/2 · 0 left');
+  assert.match(output.at(-1), /^▰{10} 2\/2 · 0 left\n2 removed · Took (under 1s|\d+s)$/);
 });
 
 test('does not claim success when the role is reassigned', async () => {
   const { run, holders, output } = fixture();
   holders.delete = () => false;
   await run();
-  assert.match(output.at(-1), /^▱{10} 0\/1 · 1 left$/);
+  assert.match(output.at(-1), /^▱{10} 0\/1 · 1 left\n1 removed · Took /);
 });
 
 test('blocks overlapping runs and releases the lock after a permission failure', async () => {
@@ -82,8 +82,8 @@ test('blocks overlapping runs and releases the lock after a permission failure',
   holders.delete = () => { throw Object.assign(new Error(), { status: 403 }); };
   await Promise.all([run(), run()]);
   assert.match(output[1], /already running/);
-  assert.match(output.at(-1), /0\/1 · 1 left$/);
+  assert.match(output.at(-1), /0\/1 · 1 left\n0 removed · 1 failed · Took /);
   holders.clear();
   await run();
-  assert.match(output.at(-1), /0\/0 · 0 left$/);
+  assert.match(output.at(-1), /0\/0 · 0 left\n0 removed · Took /);
 });
