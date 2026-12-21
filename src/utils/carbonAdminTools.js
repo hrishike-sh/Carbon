@@ -120,7 +120,7 @@ const TOOL_DEFINITIONS = [
     type: 'function',
     function: {
       name: 'run_reviewed_eval',
-      description: 'Last-resort developer-only eval fallback. DeepSeek provides JavaScript, Carbon shows it to the command caller for button confirmation, then runs it and returns output. Use only when no built-in tool can do the task.',
+      description: 'Last-resort developer-only eval fallback. The assistant provides JavaScript, Carbon shows it to the command caller for button confirmation, then runs it and returns output. Use only when no built-in tool can do the task.',
       parameters: {
         type: 'object',
         required: ['purpose', 'code'],
@@ -1481,9 +1481,7 @@ function redactSensitive(value) {
   const secrets = [
     process.env.token,
     process.env.mongopath,
-    process.env.amariToken,
-    process.env.deepseekApiKey,
-    process.env.DEEPSEEK_API_KEY
+    process.env.amariToken
   ].filter(Boolean);
 
   for (const secret of secrets) {
@@ -1529,7 +1527,6 @@ function validateReviewedEvalCode(code) {
     /\bvm\b/i,
     /\btoken\b/i,
     /\bmongopath\b/i,
-    /\bdeepseek/i,
     /\.env\b/i
   ];
 
@@ -1736,12 +1733,6 @@ async function resolveRole(guild, value) {
   if (exact.size === 1) return exact.first();
   if (exact.size > 1) throw new Error(`Multiple roles named "${query}". Use the role ID.`);
 
-  const partial = guild.roles.cache.filter((role) => includesText(role.name, query));
-  if (partial.size === 1) return partial.first();
-  if (partial.size > 1) {
-    throw new Error(`Multiple roles match "${query}": ${partial.map((role) => `${role.name} (${role.id})`).slice(0, 8).join(', ')}`);
-  }
-
   throw new Error(`Could not find role "${value}".`);
 }
 
@@ -1760,15 +1751,6 @@ async function resolveChannel(guild, value, allowedTypes) {
   });
   if (candidates.size === 1) return candidates.first();
   if (candidates.size > 1) throw new Error(`Multiple channels named "${query}". Use the channel ID.`);
-
-  const partial = guild.channels.cache.filter((channel) => {
-    if (allowedTypes && !allowedTypes.includes(channel.type)) return false;
-    return includesText(channel.name, query);
-  });
-  if (partial.size === 1) return partial.first();
-  if (partial.size > 1) {
-    throw new Error(`Multiple channels match "${query}": ${partial.map((channel) => `${channel.name} (${channel.id})`).slice(0, 8).join(', ')}`);
-  }
 
   throw new Error(`Could not find channel "${value}".`);
 }
@@ -1792,16 +1774,6 @@ async function resolveMember(guild, value) {
   });
   if (exact.size === 1) return exact.first();
   if (exact.size > 1) throw new Error(`Multiple members match "${value}". Use a mention or ID.`);
-
-  const partial = guild.members.cache.filter((member) => {
-    return includesText(member.user.username, query) ||
-      includesText(member.user.tag, query) ||
-      includesText(member.displayName, query);
-  });
-  if (partial.size === 1) return partial.first();
-  if (partial.size > 1) {
-    throw new Error(`Multiple members match "${value}": ${partial.map((member) => `${member.user.tag} (${member.id})`).slice(0, 8).join(', ')}`);
-  }
 
   throw new Error(`Could not find member "${value}".`);
 }
@@ -3538,6 +3510,7 @@ async function editGuild(context, args) {
 
 module.exports = {
   TOOL_DEFINITIONS,
+  redactSensitive,
   executeTool,
   getColorRoleSummary,
   getDetectedColorRoles,

@@ -108,3 +108,35 @@ The script backs up complete team documents as BSON Extended JSON under the Git-
 ⤷ [Discord](https://discordapp.com/users/786150805773746197)
 
 ⤷ [GitHub](https://github.com/Fellintron)
+
+## Owner chat on Linux
+
+Only the configured `chatOwnerId` in the configured guild can use `fh chat` or
+the separate `fh eval` command. Eval runs JavaScript directly without the chat
+review step. Keep the bot account and the owner's Discord account private.
+
+Install Bubblewrap (on Debian or Ubuntu, `sudo apt install bubblewrap`). Use a
+dedicated non-root account for Carbon. As that account, install the current
+Codex CLI and sign in with ChatGPT using
+[device authentication](https://developers.openai.com/codex/auth/).
+
+```sh
+npm install -g @openai/codex
+codex login --device-auth
+codex login status
+```
+
+Ensure the service uses the same HOME, PATH and CODEX_HOME as the login shell.
+Keep Codex credentials outside the checkout. Restart Carbon and try
+`fh chat list server roles` with DMs enabled. The original command is visible in
+the guild channel and sent to Codex for planning. Use a private channel and
+never include credentials. Review every action and argument in the DM before
+approving. Cancel or wait two minutes to discard the plan. Use mentions or IDs
+for precise targets. A failed step stops the plan without rolling back prior steps.
+
+Try `fh chat run pwd and ls src in bash` to check the sandbox. Bash runs for up
+to 30 seconds in /carbon with writable src and read-only node_modules and
+package.json. Network, host services, Git metadata and the root .env are
+unavailable. Source changes persist and can affect the running service on reload.
+Only approve commands you understand. If /usr/bin/bwrap is missing or user
+namespaces are blocked, terminal actions fail without falling back to host Bash.

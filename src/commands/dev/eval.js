@@ -1,3 +1,4 @@
+const { chatOwnerId, guildId } = require('../../config');
 const { inspect } = require('util');
 const axios = require('axios');
 const {
@@ -29,16 +30,7 @@ module.exports = {
   category: 'Developer',
   descriprtion: 'Not for you to see.',
   async execute(message, args, client) {
-    client.config = {
-      idiots: [
-        '598918643727990784',
-        '786150805773746197',
-        '434613993253109760',
-        '721368467789578332',
-        '694265424077914243'
-      ]
-    };
-    if (!client.config.idiots.includes(message.author.id)) return;
+    if (message.author.id !== chatOwnerId || message.guild?.id !== guildId) return;
     const hrish = client.channels.cache.get('897100501148127272');
     require('dotenv').config();
     let input = args.join(' ');
