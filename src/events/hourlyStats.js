@@ -9,7 +9,12 @@ function snapshot(client) {
     slashCommandsRan: client.state.counts.slashCommandsRan,
     coinEventsTriggered: client.state.counts.coinEventsTriggered,
     heistsTriggered: client.state.counts.heistsTriggered,
-    mathEventsTriggered: client.state.counts.mathEventsTriggered
+    mathEventsTriggered: client.state.counts.mathEventsTriggered,
+    heistsClosed: client.state.counts.heistsClosed,
+    heistsJoined: client.state.counts.heistsJoined,
+    heistEntries: client.state.counts.heistEntries,
+    mathSolved: client.state.counts.mathSolved,
+    mathExpired: client.state.counts.mathExpired
   };
 }
 
@@ -38,6 +43,11 @@ module.exports = {
         const heists = now.heistsTriggered - previous.heistsTriggered;
         const mathEvents = now.mathEventsTriggered - previous.mathEventsTriggered;
         const totalCmds = prefixCmds + slashCmds;
+        const closed = now.heistsClosed - previous.heistsClosed;
+        const joined = now.heistsJoined - previous.heistsJoined;
+        const entries = now.heistEntries - previous.heistEntries;
+        const solved = now.mathSolved - previous.mathSolved;
+        const quizzes = solved + now.mathExpired - previous.mathExpired;
 
         const embed = new EmbedBuilder()
           .setTitle('Hourly Stats Report')
@@ -92,7 +102,12 @@ module.exports = {
               inline: true
             }
           )
-          .setFooter({ text: `All-time messages: ${now.messagesRead.toLocaleString()} | All-time commands: ${(now.commandsRan + now.slashCommandsRan).toLocaleString()}` });
+          .setFooter({ text: `Since restart · ${now.messagesRead.toLocaleString()} messages · ${(now.commandsRan + now.slashCommandsRan).toLocaleString()} commands` });
+
+        const outcomes = [];
+        if (closed) outcomes.push(`Heists with players · ${joined}/${closed} · ${(entries / closed).toFixed(1)} players per heist`);
+        if (quizzes) outcomes.push(`Math quizzes solved · ${solved}/${quizzes} (${Math.round(100 * solved / quizzes)}%)`);
+        if (outcomes.length) embed.addFields({ name: 'Events finished this hour', value: outcomes.join('\n') });
 
         channel.send({ embeds: [embed] }).catch(() => {});
       } catch (err) {

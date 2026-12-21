@@ -7,7 +7,37 @@ const {
 const { CommandStatsService } = require('../../database/services/commandStatsService');
 const { Theme } = require('../../utils/embeds');
 
-const PERIODS = ['daily', 'weekly', 'monthly'];
+const PERIODS = ['daily', 'weekly', 'monthly', 'insights'];
+
+function buildInsights(data, commandName) {
+  const embed = new EmbedBuilder()
+    .setTitle(commandName ? `Command insights · ${commandName}` : 'Carbon · Command insights')
+    .setColor(Theme.info)
+    .setTimestamp();
+  if (!data.record) return embed.setDescription('No usage recorded yet.');
+
+  const { weeks, gain, drop } = data;
+  const change = weeks.current - weeks.previous;
+  const percent = weeks.previous
+    ? ` (${change > 0 ? '+' : ''}${(100 * change / weeks.previous).toFixed(1)}%)`
+    : '';
+  const comparison = [
+    `${weeks.current.toLocaleString()} uses vs ${weeks.previous.toLocaleString()} the week before${percent}`
+  ];
+  if (!commandName) {
+    for (const [label, cmd] of [['Biggest gain', gain], ['Biggest drop', drop]]) {
+      if (cmd) comparison.push(`${label} · **${cmd.name}**  ${cmd.previous.toLocaleString()} → ${cmd.current.toLocaleString()}`);
+    }
+  }
+  return embed
+    .setDescription(`**${data.total.toLocaleString()}** uses across **${data.activeDays.toLocaleString()}** active days since ${data.firstDay}`)
+    .addFields(
+      { name: 'Busiest day', value: `${data.record.uses.toLocaleString()} uses · ${data.record.date}`, inline: true },
+      { name: 'Daily streak', value: `${data.streak} current · ${data.longest} best`, inline: true },
+      { name: `Last 7 full days · ${data.weekStart} to ${data.weekEnd}`, value: comparison.join('\n') }
+    )
+    .setFooter({ text: 'UTC · Days without recorded usage count as zero' });
+}
 
 function makeBarGraph(rows) {
   const max = Math.max(...rows.map((row) => row.value), 1);
@@ -41,14 +71,17 @@ function buildButtons(activePeriod) {
   );
 }
 
-async function buildStatsPayload(message, period) {
-  const usage = await CommandStatsService.getUsage({
-    guildId: message.guild.id,
-    period
-  });
+async function buildStatsPayload(message, period, commandName) {
+  const query = { guildId: message.guild.id, commandName };
+  const components = [buildButtons(period)];
+  if (period === 'insights') {
+    const data = await CommandStatsService.getInsights(query);
+    return { embeds: [buildInsights(data, commandName)], components };
+  }
+  const usage = await CommandStatsService.getUsage({ ...query, period });
 
   const embed = new EmbedBuilder()
-    .setTitle('Command Stats')
+    .setTitle(commandName ? `Command Stats · ${commandName}` : 'Command Stats')
     .setColor(Theme.info)
     .setDescription(`\`\`\`\n${makeBarGraph(usage.buckets)}\n\`\`\``)
     .addFields(
@@ -66,18 +99,15 @@ async function buildStatsPayload(message, period) {
         name: 'Slash',
         value: usage.slashTotal.toLocaleString(),
         inline: true
-      },
-      {
-        name: 'Top Commands',
-        value: formatTopCommands(usage.topCommands)
       }
     )
-    .setFooter({ text: `${usage.period} view` })
+    .setFooter({ text: `${usage.period} · UTC · Includes the current partial period · fh stats <command>` })
     .setTimestamp();
+  if (!commandName) embed.addFields({ name: 'Top Commands', value: formatTopCommands(usage.topCommands) });
 
   return {
     embeds: [embed],
-    components: [buildButtons(period)]
+    components
   };
 }
 
@@ -86,9 +116,16 @@ module.exports = {
   aliases: ['stats', 'commandstats', 'cmdstats'],
   cooldown: 5,
 
-  async execute(message) {
+  async execute(message, args = [], client) {
+    let commandName;
+    if (args.length) {
+      const input = args[0].toLowerCase();
+      commandName = client.state.commands.get(input)?.name ||
+        client.state.slashCommands.get(input.replace(/^\//, ''))?.data.name;
+      if (!commandName) return message.reply('Unknown command. Try `fh stats` or `fh stats ping`.');
+    }
     let activePeriod = 'daily';
-    const statsMessage = await message.reply(await buildStatsPayload(message, 'daily'));
+    const statsMessage = await message.reply(await buildStatsPayload(message, 'daily', commandName));
 
     const collector = statsMessage.createMessageComponentCollector({
       filter: (interaction) => {
@@ -105,8 +142,15 @@ module.exports = {
     collector.on('collect', async (interaction) => {
       const period = interaction.customId.replace('stats_', '');
       if (!PERIODS.includes(period)) return interaction.deferUpdate();
-      activePeriod = period;
-      return interaction.update(await buildStatsPayload(message, period));
+      await interaction.deferUpdate();
+      try {
+        const payload = await buildStatsPayload(message, period, commandName);
+        await interaction.editReply(payload);
+        activePeriod = period;
+      } catch (err) {
+        console.error('Failed to load command stats', err);
+        await interaction.followUp({ content: 'Could not load stats. Try again shortly.', flags: 64 }).catch(() => {});
+      }
     });
 
     collector.on('end', () => {

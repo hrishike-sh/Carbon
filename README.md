@@ -6,6 +6,21 @@ A multipurpose bot having many cool features.
 
 [Privacy Policy](PRIVACY.md) · Privacy and deletion requests: **@hrishikesh on Discord**.
 
+## Statistics
+
+Run `fh stats` and select **Insights** for the server's recorded total, busiest day,
+active days, and current and longest daily streaks. The last seven complete UTC
+days are compared with the seven before them. Biggest gains and drops use the
+change in number of uses. Missing days count as zero, including any downtime.
+
+Use `fh stats ping` to explore a single command across all four views. Aliases
+resolve to the main name. Prefix and slash commands sharing a name count together.
+
+The hourly report shows how many heists attracted players, average players per
+heist (including empty ones), and the fraction of math quizzes solved. Outcomes
+count in the hour the event finishes, even if it started in the previous hour.
+These counters reset on restart and store no player identities.
+
 ## Setup
 
 Requires Node.js 20.19 or newer and MongoDB.

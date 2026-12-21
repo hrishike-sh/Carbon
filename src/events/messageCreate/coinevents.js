@@ -30,15 +30,15 @@ module.exports = {
 
     if (randomEvent === 'heist') {
       client.state.counts.heistsTriggered++;
-      await runHeist(message);
+      await runHeist(message, client.state.counts);
     } else {
       client.state.counts.mathEventsTriggered++;
-      await runMathEvent(message);
+      await runMathEvent(message, client.state.counts);
     }
   }
 };
 
-async function runHeist(message) {
+async function runHeist(message, counts) {
   const joined = new Set();
   const row = new ActionRowBuilder().addComponents([
     new ButtonBuilder()
@@ -68,7 +68,12 @@ async function runHeist(message) {
     return button.reply({ flags: 64, content: "You've joined the heist, good luck!" });
   });
 
-  collector.on('end', async () => {
+  collector.once('end', async (_, reason) => {
+    if (reason === 'idle') {
+      counts.heistsClosed++;
+      if (joined.size) counts.heistsJoined++;
+      counts.heistEntries += joined.size;
+    }
     if (joined.size === 0) {
       const msg = await message.channel.send('The heist failed!');
       await sleep(2500);
@@ -131,7 +136,7 @@ async function runHeist(message) {
   });
 }
 
-async function runMathEvent(message) {
+async function runMathEvent(message, counts) {
   const { expression, answer } = generateMathQuestion();
   const tokenEmoji = config.ids.emojis.token;
   const duration = 30_000;
@@ -154,6 +159,7 @@ async function runMathEvent(message) {
   // `once` plus stopping immediately prevents near-simultaneous answers from
   // receiving more than one payout while the database update is in flight.
   col.once('collect', (msg) => {
+    counts.mathSolved++;
     col.stop('answered');
 
     (async () => {
@@ -178,6 +184,7 @@ async function runMathEvent(message) {
 
   col.once('end', (_, reason) => {
     if (reason !== 'time') return;
+    counts.mathExpired++;
 
     m.edit({
       embeds: [

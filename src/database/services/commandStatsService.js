@@ -85,6 +85,65 @@ function normaliseCommandName(commandName) {
 }
 
 class CommandStatsService {
+  async getInsights({ guildId, commandName, now = new Date() }) {
+    const name = normaliseCommandName(commandName);
+    const today = toDateKey(now);
+    const weekStart = toDateKey(addDays(now, -7));
+    const previousStart = toDateKey(addDays(now, -14));
+    const match = { guildId, dateKey: { $lte: today } };
+    if (name) match.commandName = name;
+
+    // Keep historical results bounded to one row per active day.
+    const [days, recent] = await Promise.all([
+      CommandStats.aggregate([
+        { $match: match },
+        { $group: { _id: '$dateKey', uses: { $sum: '$uses' } } },
+        { $sort: { _id: 1 } }
+      ]),
+      CommandStats.find({
+        ...match, dateKey: { $gte: previousStart, $lt: today }
+      }).select('commandName dateKey uses -_id').lean()
+    ]);
+
+    let total = 0;
+    let record = null;
+    let streak = 0;
+    let longest = 0;
+    let lastDay;
+    for (const day of days) {
+      total += day.uses;
+      if (!record || day.uses > record.uses) record = { date: day._id, uses: day.uses };
+      const time = Date.parse(day._id);
+      streak = time - lastDay === DAY_MS ? streak + 1 : 1;
+      longest = Math.max(longest, streak);
+      lastDay = time;
+    }
+    // Today is still in progress, so yesterday can carry the streak.
+    if (lastDay < Date.parse(today) - DAY_MS) streak = 0;
+
+    const commands = new Map();
+    const weeks = { current: 0, previous: 0 };
+    for (const row of recent) {
+      const week = row.dateKey >= weekStart ? 'current' : 'previous';
+      weeks[week] += row.uses;
+      const counts = commands.get(row.commandName) || {
+        name: row.commandName, current: 0, previous: 0
+      };
+      counts[week] += row.uses;
+      commands.set(row.commandName, counts);
+    }
+    const changes = [...commands.values()]
+      .map(cmd => ({ ...cmd, delta: cmd.current - cmd.previous }))
+      .sort((a, b) => b.delta - a.delta || a.name.localeCompare(b.name));
+
+    return {
+      total, record, streak, longest, activeDays: days.length, firstDay: days[0]?._id,
+      weeks, weekStart, weekEnd: toDateKey(addDays(now, -1)),
+      gain: changes.find(cmd => cmd.delta > 0),
+      drop: changes.findLast(cmd => cmd.delta < 0)
+    };
+  }
+
   async track({ guildId, commandName, commandType }) {
     const name = normaliseCommandName(commandName);
     if (!guildId || !name || !commandType) return;

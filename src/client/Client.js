@@ -35,6 +35,11 @@ function createClient() {
       coinEventsTriggered: 0,
       heistsTriggered: 0,
       mathEventsTriggered: 0,
+      heistsClosed: 0,
+      heistsJoined: 0,
+      heistEntries: 0,
+      mathSolved: 0,
+      mathExpired: 0,
       activeUsers: new Set()
     }
   };
