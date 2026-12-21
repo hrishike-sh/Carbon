@@ -66,7 +66,7 @@ async function plan(request, channelId, { sessionId, outcome } = {}) {
       'Use names or string IDs from the request. Current Discord channel ID is ' + channelId + '.',
       'For terminal tasks use raw Bash commands. After approval they run directly on the Linux VPS',
       'as the Carbon service account from the project root. Use noninteractive commands only.',
-      'The entire plan is visible in the Discord channel. Never include credentials or private data.',
+      'Plans and results are visible in the Discord thread. Avoid commands that print secrets or private data.',
       'Prefer Discord actions for guild tasks. Keep the complete plan under 3000 characters.',
       JSON.stringify(tools),
       'Owner request: ' + request

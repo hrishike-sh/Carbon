@@ -21,7 +21,7 @@ async function approve(review, plan, id) {
   await review.edit({
     ...plain(''),
     embeds: [{ title: plan.actions.some(action => action.name === 'bash')
-      ? 'Review direct VPS commands and actions' : 'Review your Carbon request', description, footer: { text: 'Expires in 2 minutes. Execution stops on the first error.' } }],
+      ? 'Review direct VPS commands and actions' : 'Review your Carbon request', description, footer: { text: 'Results will be visible to everyone in this thread. Approval expires in 2 minutes.' } }],
     components: [new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId(approveId).setLabel('Approve and run').setStyle(ButtonStyle.Success),
       new ButtonBuilder().setCustomId(cancelId).setLabel('Cancel').setStyle(ButtonStyle.Secondary)
@@ -36,7 +36,7 @@ async function approve(review, plan, id) {
     return false;
   }
   const approved = click.customId === approveId;
-  await click.update(plain(approved ? 'Approved. Running now. Results will be sent by DM.' : 'Cancelled. Nothing ran.'));
+  await click.update(plain(approved ? 'Approved. Running now.' : 'Cancelled. Nothing ran.'));
   return approved;
 }
 
@@ -71,17 +71,17 @@ async function runTurn(message, thread, request, client, session) {
       outcomes.push((index + 1) + ' ' + action.name + ' ' + status);
       session.outcome = outcomes.join('\n');
       await session.save();
-      await message.author.send({
-        ...plain('**' + (index + 1) + '/' + plan.actions.length + ' ' + action.name + '** - ' + status + ' ' + review.url),
+      await thread.send({
+        ...plain('**' + (index + 1) + '/' + plan.actions.length + ' ' + action.name + '** - ' + status),
         embeds: [{ description: '```json\n' + output.slice(0, 4000).replace(/`/g, "'") + '\n```' +
           (output.length > 4000 ? 'Output truncated.' : '') }]
       });
       if (!result.ok) break;
     }
-    await review.edit(plain(session.outcome + '\nCheck your DMs for details.'));
+    await review.edit(plain(session.outcome));
   } catch {
     await review.edit(plain(started
-      ? 'Execution or DM delivery interrupted. Check the current state before retrying. Some actions may have completed.'
+      ? 'Execution or result delivery interrupted. Check the current state before retrying. Some actions may have completed.'
       : 'Could not prepare or confirm the plan. Check the Codex CLI and session. Nothing ran.'));
   }
 }

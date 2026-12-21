@@ -130,8 +130,9 @@ history on the host, so preserve its session files across restarts.
 The initial request and thread contents, including approval plans, are visible
 to people with channel access. Use a private channel and leave out secrets.
 Only the owner can approve or cancel a plan in the thread. Plans expire after
-two minutes. Detailed results go to the owner by DM, so enable DMs. A failed
-step stops the plan without undoing earlier steps.
+two minutes. Carbon posts detailed results in the same thread, including VPS
+output. Check that the output is safe for everyone who can read the thread.
+A failed step stops the plan without undoing earlier steps.
 
 The planner stays read-only. Approved Bash commands run directly on the VPS
 from the project root with the service account's permissions, including access

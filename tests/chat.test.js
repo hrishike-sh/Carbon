@@ -43,6 +43,7 @@ for (const decision of ['approve', 'cancel', 'expired', 'failed update', 'failed
     let preview;
     let filterResults;
     const results = [];
+    const sendDM = t.mock.fn();
     const review = {
       async edit(payload) {
         if (payload.components?.length) preview = payload.embeds[0].description;
@@ -65,8 +66,14 @@ for (const decision of ['approve', 'cancel', 'expired', 'failed update', 'failed
     };
     await chat.execute({
       id: '123', guild: { id: guildId, members: {} }, channel: { id: 'channel', isThread: () => false },
-      startThread: async () => ({ id: '123', send: async () => review }),
-      author: { id: chatOwnerId, send: async payload => results.push(payload) }
+      startThread: async () => ({
+        id: '123',
+        async send(payload) {
+          if (payload.embeds.length) results.push(payload);
+          return review;
+        }
+      }),
+      author: { id: chatOwnerId, send: sendDM }
     }, ['test'], {});
     if (decision === 'oversize') assert.equal(preview, undefined);
     else {
@@ -80,6 +87,12 @@ for (const decision of ['approve', 'cancel', 'expired', 'failed update', 'failed
     if (['approve', 'failed action'].includes(decision)) expected.push(['delete_channel', { channel: 'testing' }]);
     if (decision === 'approve') expected.push('ls src');
     assert.deepEqual(calls, expected);
+    assert.equal(sendDM.mock.callCount(), 0);
+    if (decision === 'approve') {
+      assert.match(results[0].content, /delete_channel/);
+      assert.match(results[1].content, /bash/);
+    }
+    if (decision === 'failed action') assert.match(results[0].content, /Failed/);
     assert.equal(results.length, expected.length ? expected.length - 1 : 0);
   });
 }
