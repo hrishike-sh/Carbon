@@ -4,7 +4,7 @@ const { Collection, PermissionFlagsBits } = require('discord.js');
 const command = require('../src/commands/moderation/rall');
 
 function fixture(ids = ['1']) {
-  const role = { id: '42', editable: true, comparePositionTo: () => -1 };
+  const role = { members: new Collection(), id: '42', editable: true, comparePositionTo: () => -1 };
   const holders = new Set(ids);
   const output = [];
   const calls = [];
@@ -24,7 +24,10 @@ function fixture(ids = ['1']) {
     }
   };
   const message = {
-    guild: { id: '123', members, roles: { cache: new Map([['42', role]]) } },
+    guild: { id: '123', memberCount: ids.length, members, roles: {
+      cache: new Map([['42', role]]),
+      async fetchMemberCounts() { return new Map([['42', holders.size]]); }
+    } },
     author: { id: '99' },
     member: {
       permissions: { has: bit => bit === PermissionFlagsBits.Administrator },
@@ -64,9 +67,10 @@ test('scans all pages, removes only the target role, reports progress and verifi
   holders.add('1');
   holders.add('1001');
   await run();
-  assert.deepEqual(pages, [undefined, '1000', undefined, '1000']);
+  assert.deepEqual(pages, [undefined, '1000']);
   assert.deepEqual(calls, [['1', '42'], ['1001', '42']]);
-  assert.match(output[1], /^▱{10} 0\/2 · 2 left\n<t:\d+:R>$/);
+  assert.match(output[1], /Scanning/);
+  assert.match(output[2], /^▱{10} 0\/2 · 2 left\n<t:\d+:R>$/);
   assert.match(output.at(-1), /^▰{10} 2\/2 · 0 left\n2 removed · Took (under 1s|\d+s)$/);
 });
 
@@ -86,4 +90,26 @@ test('blocks overlapping runs and releases the lock after a permission failure',
   holders.clear();
   await run();
   assert.match(output.at(-1), /0\/0 · 0 left\n0 removed · Took /);
+});
+
+test('matching role counts use cached holders without listing members', async () => {
+  const { message, role, holders, pages, run, output } = fixture();
+  let checks = 0;
+  message.guild.roles.fetchMemberCounts = async () => {
+    checks++;
+    return new Map([['42', holders.size]]);
+  };
+  role.members.set('1', { roles: { async remove() { holders.clear(); } } });
+  await run();
+  assert.equal(checks, 2);
+  assert.deepEqual(pages, []);
+  assert.match(output.at(-1), /1 removed/);
+});
+
+test('count endpoint outage falls back to scans for removal and verification', async () => {
+  const { message, pages, run, output } = fixture();
+  message.guild.roles.fetchMemberCounts = async () => { throw new Error('Unavailable'); };
+  await run();
+  assert.deepEqual(pages, [undefined, undefined]);
+  assert.match(output.at(-1), /0 left/);
 });

@@ -1,3 +1,5 @@
+const { usernameIndex } = require('./memberCache');
+
 function parseTargets(text) {
   const ids = new Set();
   const names = new Set();
@@ -26,22 +28,16 @@ function parseTargets(text) {
 }
 
 async function resolveNames(guild, names, ids) {
-  // Scan the whole guild so an incomplete cache cannot hide duplicate usernames.
-  const matches = new Map();
-  let after;
-  while (true) {
-    const page = await guild.members.list({ after, limit: 1000, cache: false });
-    for (const member of page.values()) {
-      const name = member.user.username.toLowerCase();
-      if (!names.has(name)) continue;
-      matches.set(name, matches.has(name) ? null : member.id);
-    }
-    if (page.size < 1000) break;
-    after = page.lastKey();
-  }
+  const index = usernameIndex(guild);
   let unresolved = 0;
   for (const name of names) {
-    const id = matches.get(name);
+    let id = index?.get(name);
+    if (id === undefined || (id && guild.members.cache.get(id)?.user.username.toLowerCase() !== name)) {
+      const found = await guild.members.search({ query: name, limit: 1000 });
+      // Prefix searches can be truncated. Never guess when uniqueness is uncertain.
+      const exact = [...found.values()].filter(m => m.user.username.toLowerCase() === name);
+      id = found.size < 1000 && exact.length === 1 ? exact[0].id : null;
+    }
     if (id) ids.add(id);
     else unresolved++;
   }

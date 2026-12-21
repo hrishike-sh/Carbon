@@ -1,18 +1,40 @@
 const { PermissionFlagsBits } = require('discord.js');
-const { setTimeout: delay } = require('node:timers/promises');
+const { waitForCache } = require('../../utils/memberCache');
 
-const { spacing, payload, progress, report, results } = require('../../utils/roleProgress');
+const { payload, progress, results, scanProgress, runChanges } = require('../../utils/roleProgress');
 
 const activeGuilds = new Set();
 
-async function holders(guild, role) {
+async function roleCount(guild, role) {
+  try {
+    return (await guild.roles.fetchMemberCounts()).get(role.id);
+  } catch {
+    return undefined;
+  }
+}
+
+async function holders(guild, role, onProgress) {
+  const count = await roleCount(guild, role);
+  if (count === 0) return [];
+  if (count !== undefined) {
+    await waitForCache(guild, onProgress);
+    const cached = role.members;
+    if (cached.size === count) return [...cached.values()];
+  }
+  return scan(guild, role, onProgress);
+}
+
+async function scan(guild, role, onProgress) {
+  let scanned = 0;
   const members = [];
   let after;
   while (true) {
-    const page = await guild.members.list({ limit: 1000, after, cache: false });
+    const page = await guild.members.list({ limit: 1000, after, cache: true });
     for (const member of page.values()) {
       if (member.roles.cache.has(role.id)) members.push(member);
     }
+    scanned += page.size;
+    onProgress(scanned, guild.memberCount);
     if (page.size < 1000) return members;
     after = page.lastKey();
   }
@@ -44,49 +66,26 @@ module.exports = {
     activeGuilds.add(guild.id);
     const runStarted = Date.now();
     let status;
-    let done = 0;
-    let failed = 0;
+    const state = { done: 0, failed: 0 };
     try {
       status = await message.reply(payload('Scanning server members…'));
-      const targets = await holders(guild, role);
+      const targets = await holders(guild, role, scanProgress(status));
       const total = targets.length;
-      const started = Date.now();
-      let lastUpdate = 0;
-      for (const target of targets) {
-        if (Date.now() - lastUpdate >= 5000) {
-          await status.edit(payload(report(done - failed, done, total, started))).catch(() => {});
-          lastUpdate = Date.now();
-        }
-        if (!guild.roles.cache.has(id) || !role.editable ||
-            role.comparePositionTo(member.roles.highest) >= 0) break;
-
-        // Space request starts and let discord.js queue any additional rate-limit waits.
-        const sent = Date.now();
-        try {
-          await target.roles.remove(id, `fh rall requested by ${message.author.id}`);
-        } catch (error) {
-          failed++;
-          if (error.status === 403 || error.code === 10011) {
-            done++;
-            break;
-          }
-        }
-        done++;
-        const wait = spacing - (Date.now() - sent);
-        if (done < total && wait > 0) await delay(wait);
-      }
-
-      let remaining = 0;
       if (total) {
-        await status.edit(payload(progress(done - failed, total - done + failed))).catch(() => {});
-        remaining = (await holders(guild, role)).length;
+        await runChanges(status, targets, async target => {
+          if (!guild.roles.cache.has(id) || !role.editable ||
+              role.comparePositionTo(member.roles.highest) >= 0) return false;
+          await target.roles.remove(id, `fh rall requested by ${message.author.id}`);
+        }, state);
       }
-      const summary = payload(`${progress(Math.max(0, total - remaining), remaining)}\n${results(done, failed, 'removed', runStarted)}`);
+      const remaining = total ? (await roleCount(guild, role)) ??
+        (await scan(guild, role, scanProgress(status))).length : 0;
+      const summary = payload(`${progress(Math.max(0, total - remaining), remaining)}\n${results(state.done, state.failed, 'removed', runStarted)}`);
       await status.edit(summary).catch(() => message.reply(summary));
     } catch (error) {
       if (!status) throw error;
       console.error('fh rall failed', error);
-      const notice = payload(`Stopped. Could not verify the remaining count.\n${results(done, failed, 'removed', runStarted)}`);
+      const notice = payload(`Stopped. Could not verify the remaining count.\n${results(state.done, state.failed, 'removed', runStarted)}`);
       await status.edit(notice).catch(() => message.reply(notice));
     } finally {
       activeGuilds.delete(guild.id);

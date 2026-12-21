@@ -2,6 +2,7 @@ require('dotenv').config();
 
 const config = require('./config');
 const { createClient } = require('./client/Client');
+const { installMemberCache } = require('./utils/memberCache');
 const { connectDatabase } = require('./database');
 const { loadCommands } = require('./command/registry');
 const { loadEvents } = require('./event/registry');
@@ -24,6 +25,7 @@ const { Events } = require('discord.js');
 
 async function main() {
   const client = createClient();
+  installMemberCache(client, config.guildId);
 
   client.once(Events.ClientReady, async () => {
     console.log(`[BOT]: Client is online!\n  Server Count: ${client.guilds.cache.size}`);

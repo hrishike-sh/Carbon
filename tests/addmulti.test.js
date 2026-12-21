@@ -25,7 +25,7 @@ test('moderator role alone cannot use addmulti', async () => {
 });
 
 test('admin sees progress, a relative ETA and final results in one embed', async () => {
-  const role = { comparePositionTo: () => 0 };
+  const role = { id: '42', editable: true, comparePositionTo: () => 0 };
   const added = [];
   const output = [];
   const message = {
@@ -33,9 +33,11 @@ test('admin sees progress, a relative ETA and final results in one embed', async
       permissions: { has: bit => bit === PermissionFlagsBits.Administrator },
       roles: { highest: role }
     },
-    guild: { roles: { cache: new Map([['42', role]]) }, members: { async fetch(id) {
-      if (id === '814636237788282921') throw new Error('Unknown member');
-      return { roles: { add: target => added.push([id, target]) } };
+    guild: { id: '123', roles: { cache: new Map([['42', role]]) } },
+    author: { id: '9' },
+    client: { rest: { async put(path) {
+      if (path.includes('814636237788282921')) throw new Error('Unknown member');
+      added.push(path);
     } } },
     async reply(value) {
       output.push(value.embeds[0].description);
@@ -43,34 +45,35 @@ test('admin sees progress, a relative ETA and final results in one embed', async
     }
   };
   await command.execute(message, ['<@&42>\n.silly.soul', '(856854628771561492)\n814636237788282921']);
-  assert.deepEqual(added, [['856854628771561492', role]]);
+  assert.deepEqual(added, ['/guilds/123/members/856854628771561492/roles/42']);
   assert.match(output[0], /^▱{10} 0\/2 · 2 left\n<t:\d+:R>$/);
   assert.match(output.at(-1), /^▰{5}▱{5} 1\/2 · 1 left\n1 added · 1 failed · Took /);
 });
 
 test('mixed input resolves exact usernames and deduplicates before progress', async () => {
   const id = '856854628771561492';
-  const role = { comparePositionTo: () => -1 };
+  const role = { id: '42', editable: true, comparePositionTo: () => -1 };
   const calls = [];
   const output = [];
   const members = {
-    async list() {
-      return new Map([[id, '.Silly.Soul'], ['2', 'Carbon'], ['3', 'carbon']].map(
+    cache: new Map([[id, '.Silly.Soul'], ['2', 'Carbon'], ['3', 'carbon']].map(
         ([key, username]) => [key, { id: key, user: { username } }]
-      ));
-    },
-    async fetch(key) {
-      return { roles: { add: () => calls.push(key) } };
+      )),
+    async search({ query }) {
+      assert.equal(query, 'missing');
+      return new Map();
     }
   };
   await command.execute({
     member: { permissions: { has: () => true }, roles: { highest: role } },
-    guild: { roles: { cache: new Map([['42', role]]) }, members },
+    author: { id: '9' },
+    client: { rest: { async put(path) { calls.push(path); } } },
+    guild: { id: '123', memberCount: 3, roles: { cache: new Map([['42', role]]) }, members },
     async reply() {
       return { async edit(value) { output.push(value.embeds[0].description); } };
     }
   }, ['42', '.silly.soul,', '@.SILLY.SOUL', id, '<@' + id + '>', 'Carbon', 'missing']);
-  assert.deepEqual(calls, [id]);
+  assert.deepEqual(calls, ['/guilds/123/members/' + id + '/roles/42']);
   assert.match(output[0], /0\/1 · 1 left/);
   assert.match(output.at(-1), /1 added[\s\S]+ambiguous usernames: 2/);
 });

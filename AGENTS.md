@@ -2,6 +2,10 @@
 
 This file provides guidance to Codex (Codex.ai/code) when working with code in this repository.
 
+## Delivery
+
+After verifying requested changes, commit them and push to `origin/main` by default unless the user gives different instructions. Leave unrelated local changes untouched.
+
 ## Project
 
 Carbon — multipurpose Discord bot built with discord.js v14. Uses MongoDB (Mongoose) for persistence. Prefix `fh ` configured in `src/config.json`. Single-guild deployment (guildId: `824294231447044197`).
