@@ -115,28 +115,26 @@ Only the configured `chatOwnerId` in the configured guild can use `fh chat` or
 the separate `fh eval` command. Eval runs JavaScript directly without the chat
 review step. Keep the bot account and the owner's Discord account private.
 
-Install Bubblewrap (on Debian or Ubuntu, `sudo apt install bubblewrap`). Use a
-dedicated non-root account for Carbon. As that account, install the current
-Codex CLI and sign in with ChatGPT using
-[device authentication](https://developers.openai.com/codex/auth/).
+Use a dedicated Linux service account with Codex CLI on its PATH. If Codex is
+already signed in, ensure Carbon uses the same HOME and CODEX_HOME. Verify with
+`codex login status` as that account. For a new installation, see the
+[Codex sign-in guide](https://developers.openai.com/codex/auth/).
 
-```sh
-npm install -g @openai/codex
-codex login --device-auth
-codex login status
-```
+Run `fh chat` or `fh chat list server roles` in a text channel where Carbon can
+create public threads and send messages in them. Each command starts a thread
+on the original message. Continue with plain text in that thread. Carbon queues
+the owner's messages in order and ignores other users for Codex. MongoDB stores
+the thread-to-session mapping and last action status. Codex keeps conversation
+history on the host, so preserve its session files across restarts.
 
-Ensure the service uses the same HOME, PATH and CODEX_HOME as the login shell.
-Keep Codex credentials outside the checkout. Restart Carbon and try
-`fh chat list server roles` with DMs enabled. The original command is visible in
-the guild channel and sent to Codex for planning. Use a private channel and
-never include credentials. Review every action and argument in the DM before
-approving. Cancel or wait two minutes to discard the plan. Use mentions or IDs
-for precise targets. A failed step stops the plan without rolling back prior steps.
+The initial request and thread contents, including approval plans, are visible
+to people with channel access. Use a private channel and leave out secrets.
+Only the owner can approve or cancel a plan in the thread. Plans expire after
+two minutes. Detailed results go to the owner by DM, so enable DMs. A failed
+step stops the plan without undoing earlier steps.
 
-Try `fh chat run pwd and ls src in bash` to check the sandbox. Bash runs for up
-to 30 seconds in /carbon with writable src and read-only node_modules and
-package.json. Network, host services, Git metadata and the root .env are
-unavailable. Source changes persist and can affect the running service on reload.
-Only approve commands you understand. If /usr/bin/bwrap is missing or user
-namespaces are blocked, terminal actions fail without falling back to host Bash.
+The planner stays read-only. Approved Bash commands run directly on the VPS
+from the project root with the service account's permissions, including access
+to any files and services that account can reach. There is no automatic privilege
+elevation. Review each command carefully. Bash runs noninteractively with a
+30-second timeout and a 64 KiB output limit per stream.

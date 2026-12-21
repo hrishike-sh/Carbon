@@ -42,58 +42,63 @@ function parsePlan(json) {
   };
 }
 
-async function plan(request, channelId) {
+function sessionFromEvents(events, expected) {
+  const started = events.split('\n').filter(Boolean).map(line => JSON.parse(line))
+    .find(event => event.type === 'thread.started');
+  const id = started?.thread_id;
+  if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id) || (expected && expected !== id)) {
+    throw new Error('Unexpected Codex session');
+  }
+  return id;
+}
+
+async function plan(request, channelId, { sessionId, outcome } = {}) {
   const cwd = await mkdtemp(path.join(tmpdir(), 'carbon-plan-'));
   try {
     await writeFile(path.join(cwd, 'schema.json'), JSON.stringify(schema));
     const prompt = [
-      'Plan only. Never use tools, inspect files or run commands. No actions have happened.',
+      'Plan only. Never use tools, inspect files or run commands. Only plan the newest request.',
+      'For conversation or questions, answer in summary with zero actions. Prior approval never carries over.',
+      'Previous plan outcome: ' + (outcome || 'No prior plan.'),
       'Summarize what the owner wants, exact steps and risks in plain text under 500 characters.',
       'For unclear requests ask for clarification with zero actions. Never guess IDs or secrets.',
       'Return up to 10 independent sequential actions. Discord input is a JSON object encoded as a string.',
       'Use names or string IDs from the request. Current Discord channel ID is ' + channelId + '.',
-      'For terminal tasks use bash with raw command input. Linux sandbox in /carbon, writable src,',
-      'read-only package.json and node_modules, no network, credentials, host services or other project files.',
+      'For terminal tasks use raw Bash commands. After approval they run directly on the Linux VPS',
+      'as the Carbon service account from the project root. Use noninteractive commands only.',
+      'The entire plan is visible in the Discord channel. Never include credentials or private data.',
       'Prefer Discord actions for guild tasks. Keep the complete plan under 3000 characters.',
       JSON.stringify(tools),
       'Owner request: ' + request
     ].join('\n');
     const { HOME, PATH, CODEX_HOME } = process.env;
-    await new Promise((resolve, reject) => {
+    const events = await new Promise((resolve, reject) => {
       const child = execFile('codex', [
-        'exec', '--ephemeral', '--skip-git-repo-check', '--ignore-user-config', '--no-subagents',
+        'exec', '--no-subagents',
         '--sandbox', 'read-only', '--disable', 'shell_tool', '--disable', 'unified_exec',
-        '-c', 'web_search="disabled"', '--output-schema', 'schema.json', '-o', 'plan.json', '-'
+        '-c', 'web_search="disabled"', ...(sessionId ? ['resume'] : []),
+        '--skip-git-repo-check', '--ignore-user-config', '--json', '--output-schema', path.join(cwd, 'schema.json'),
+        '-o', path.join(cwd, 'plan.json'), ...(sessionId ? [sessionId] : []), '-'
       ], { cwd, env: { HOME, PATH, CODEX_HOME }, timeout: 120000, killSignal: 'SIGKILL', maxBuffer: 4194304 },
-      err => err ? reject(err) : resolve());
+      (err, stdout) => err ? reject(err) : resolve(stdout));
       child.stdin.on('error', reject);
       child.stdin.end(prompt);
     });
-    return parsePlan(await readFile(path.join(cwd, 'plan.json'), 'utf8'));
+    const plan = parsePlan(await readFile(path.join(cwd, 'plan.json'), 'utf8'));
+    return { ...plan, sessionId: sessionFromEvents(events, sessionId) };
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }
 }
 
 function runBash(command) {
-  if (process.platform !== 'linux' || process.getuid() === 0) {
-    throw new Error('Terminal requires a non-root Linux user');
-  }
-  const root = path.resolve(__dirname, '../..');
-  const args = [
-    '--unshare-all', '--die-with-parent', '--new-session', '--clearenv',
-    '--setenv', 'PATH', '/usr/bin:/bin', '--setenv', 'HOME', '/tmp',
-    '--ro-bind', '/usr', '/usr', '--ro-bind', '/bin', '/bin',
-    '--ro-bind', '/lib', '/lib', '--ro-bind-try', '/lib64', '/lib64',
-    '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp',
-    '--ro-bind', path.join(root, 'package.json'), '/carbon/package.json',
-    '--ro-bind', path.join(root, 'node_modules'), '/carbon/node_modules',
-    '--bind', path.join(root, 'src'), '/carbon/src', '--chdir', '/carbon',
-    '--', '/bin/bash', '--noprofile', '--norc', '-c', command
-  ];
+  if (process.platform !== 'linux') throw new Error('Terminal requires Linux');
+  const { HOME, PATH, USER, LANG, CODEX_HOME } = process.env;
   return new Promise(resolve => {
-    const child = execFile('/usr/bin/bwrap', args, {
-      env: {}, timeout: 30000, killSignal: 'SIGKILL', maxBuffer: 65536
+    const child = execFile('/bin/bash', ['--noprofile', '--norc', '-c', command], {
+      cwd: path.resolve(__dirname, '../..'),
+      env: { HOME, PATH, USER, LANG, CODEX_HOME },
+      timeout: 30000, killSignal: 'SIGKILL', maxBuffer: 65536
     }, (err, stdout, stderr) => resolve({
       ok: !err, status: err ? err.code ?? err.signal ?? 'failed' : 0, stdout, stderr
     }));
@@ -101,4 +106,4 @@ function runBash(command) {
   });
 }
 
-module.exports = { plan, parsePlan, runBash };
+module.exports = { plan, parsePlan, runBash, sessionFromEvents };

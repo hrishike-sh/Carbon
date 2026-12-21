@@ -1,6 +1,7 @@
 require('dotenv').config();
 
 const config = require('./config');
+const chat = require('./commands/utility/chat');
 const { createClient } = require('./client/Client');
 const { installMemberCache } = require('./utils/memberCache');
 const { connectDatabase } = require('./database');
@@ -79,6 +80,15 @@ async function main() {
     if (!privacy.isOptedOut(message.author.id)) {
       client.state.counts.messagesRead++;
       client.state.counts.activeUsers.add(message.author.id);
+    }
+
+    if (message.channel.isThread() && chat.isOwner(message)) {
+      try {
+        if (await chat.continueThread(message, client)) return;
+      } catch (err) {
+        logger.error('Chat thread routing failed', err);
+        return replyError(message, 'Unable to continue this chat. Check the session before retrying.');
+      }
     }
 
     const content = message.content;

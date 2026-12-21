@@ -1,5 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const ChatSession = require('../src/database/models/chatSession');
 const chat = require('../src/commands/utility/chat');
 const planner = require('../src/utils/chatPlanner');
 const admin = require('../src/utils/carbonAdminTools');
@@ -21,6 +22,7 @@ test('reject unknown tools, eval and malformed arguments', () => {
 
 for (const decision of ['approve', 'cancel', 'expired', 'failed update', 'failed action', 'oversize']) {
   test('chat approval flow - ' + decision, async t => {
+    t.mock.method(ChatSession, 'create', async () => ({ save: async () => {} }));
     const calls = [];
     const plan = planner.parsePlan(JSON.stringify({
       summary: 'Review changes',
@@ -40,7 +42,8 @@ for (const decision of ['approve', 'cancel', 'expired', 'failed update', 'failed
     });
     let preview;
     let filterResults;
-    const dm = {
+    const results = [];
+    const review = {
       async edit(payload) {
         if (payload.components?.length) preview = payload.embeds[0].description;
       },
@@ -61,8 +64,9 @@ for (const decision of ['approve', 'cancel', 'expired', 'failed update', 'failed
       }
     };
     await chat.execute({
-      id: '123', guild: { id: guildId, members: {} }, channel: { id: 'channel' },
-      author: { id: chatOwnerId, send: async () => dm }
+      id: '123', guild: { id: guildId, members: {} }, channel: { id: 'channel', isThread: () => false },
+      startThread: async () => ({ id: '123', send: async () => review }),
+      author: { id: chatOwnerId, send: async payload => results.push(payload) }
     }, ['test'], {});
     if (decision === 'oversize') assert.equal(preview, undefined);
     else {
@@ -76,5 +80,53 @@ for (const decision of ['approve', 'cancel', 'expired', 'failed update', 'failed
     if (['approve', 'failed action'].includes(decision)) expected.push(['delete_channel', { channel: 'testing' }]);
     if (decision === 'approve') expected.push('ls src');
     assert.deepEqual(calls, expected);
+    assert.equal(results.length, expected.length ? expected.length - 1 : 0);
   });
 }
+
+test('Linux Bash starts at the real project root', { skip: process.platform !== 'linux' }, async () => {
+  const result = await planner.runBash('pwd -P');
+  assert.equal(result.ok, true);
+  assert.equal(result.stdout.trim(), require('node:fs').realpathSync(require('node:path').resolve(__dirname, '..')));
+});
+
+test('Codex JSON events must identify the expected session', () => {
+  const id = '12345678-1234-1234-1234-123456789abc';
+  const events = JSON.stringify({ type: 'thread.started', thread_id: id }) + '\n{}\n';
+  assert.equal(planner.sessionFromEvents(events), id);
+  assert.equal(planner.sessionFromEvents(events, id), id);
+  assert.throws(() => planner.sessionFromEvents(events, 'other'));
+  assert.throws(() => planner.sessionFromEvents('{}'));
+});
+
+test('empty chat opens a thread, follow-ups resume in order and stay isolated', async t => {
+  const sessions = new Map();
+  const calls = [];
+  const client = { user: { id: 'bot' } };
+  const owner = { author: { id: chatOwnerId }, guild: { id: guildId } };
+  t.mock.method(ChatSession, 'create', async ({ _id }) => {
+    const session = { async save() { sessions.set(_id, { ...this }); } };
+    await session.save();
+    return session;
+  });
+  t.mock.method(ChatSession, 'findById', async id => sessions.has(id) ? { ...sessions.get(id) } : null);
+  t.mock.method(planner, 'plan', async (text, id, session) => {
+    calls.push([text, id, session.sessionId]);
+    return { sessionId: 'codex-' + id, summary: 'Answer', actions: [] };
+  });
+  const threads = {};
+  for (const id of ['a', 'b']) {
+    threads[id] = { id, isThread: () => true, ownerId: 'bot', send: async () => ({ edit: async () => {} }) };
+    await chat.execute({ ...owner, id, channel: { isThread: () => false }, startThread: async () => threads[id] }, [], client);
+  }
+  const reply = (id, content, author = owner.author) => chat.continueThread({ ...owner, author, channel: threads[id], content }, client);
+  assert.equal(await reply('a', 'intruder', { id: 'other' }), false);
+  assert.equal(calls.length, 0);
+  await Promise.all([reply('a', 'first'), reply('a', 'second')]);
+  await reply('b', 'unrelated');
+  await reply('a', 'fh chat third');
+  assert.deepEqual(calls, [
+    ['first', 'a', undefined], ['second', 'a', 'codex-a'],
+    ['unrelated', 'b', undefined], ['third', 'a', 'codex-a']
+  ]);
+});
