@@ -1,4 +1,4 @@
-const { execFile } = require('node:child_process');
+const childProcess = require('node:child_process');
 const { mkdtemp, readFile, rm, writeFile } = require('node:fs/promises');
 const { tmpdir } = require('node:os');
 const path = require('node:path');
@@ -58,7 +58,9 @@ async function plan(request, channelId, { sessionId, outcome } = {}) {
     await writeFile(path.join(cwd, 'schema.json'), JSON.stringify(schema));
     const prompt = [
       'Plan only. Never use tools, inspect files or run commands. Only plan the newest request.',
-      'For conversation or questions, answer in summary with zero actions. Prior approval never carries over.',
+      'For conversation or questions answerable without live data, respond in summary with zero actions.',
+      'For questions about current VPS or guild state, propose a read-only check for approval. Never guess live values.',
+      'Prior approval never carries over.',
       'Previous plan outcome: ' + (outcome || 'No prior plan.'),
       'Summarize what the owner wants, exact steps and risks in plain text under 500 characters.',
       'For unclear requests ask for clarification with zero actions. Never guess IDs or secrets.',
@@ -72,14 +74,21 @@ async function plan(request, channelId, { sessionId, outcome } = {}) {
       'Owner request: ' + request
     ].join('\n');
     const { HOME, PATH, CODEX_HOME } = process.env;
+    const env = { HOME, PATH, CODEX_HOME };
+    if (process.platform === 'win32') {
+      for (const key of ['SystemRoot', 'USERPROFILE', 'LOCALAPPDATA', 'APPDATA', 'TEMP', 'TMP', 'PATHEXT']) {
+        env[key] = process.env[key];
+      }
+    }
     const events = await new Promise((resolve, reject) => {
-      const child = execFile('codex', [
-        'exec', '--no-subagents',
+      const child = childProcess.execFile('codex', [
+        // Resume inherits the session's subagent setting. The CLI rejects this flag on resume.
+        'exec', ...(sessionId ? [] : ['--no-subagents']),
         '--sandbox', 'read-only', '--disable', 'shell_tool', '--disable', 'unified_exec',
         '-c', 'web_search="disabled"', ...(sessionId ? ['resume'] : []),
         '--skip-git-repo-check', '--ignore-user-config', '--json', '--output-schema', path.join(cwd, 'schema.json'),
         '-o', path.join(cwd, 'plan.json'), ...(sessionId ? [sessionId] : []), '-'
-      ], { cwd, env: { HOME, PATH, CODEX_HOME }, timeout: 120000, killSignal: 'SIGKILL', maxBuffer: 4194304 },
+      ], { cwd, env, timeout: 120000, killSignal: 'SIGKILL', maxBuffer: 4194304 },
       (err, stdout) => err ? reject(err) : resolve(stdout));
       child.stdin.on('error', reject);
       child.stdin.end(prompt);
@@ -95,7 +104,7 @@ function runBash(command) {
   if (process.platform !== 'linux') throw new Error('Terminal requires Linux');
   const { HOME, PATH, USER, LANG, CODEX_HOME } = process.env;
   return new Promise(resolve => {
-    const child = execFile('/bin/bash', ['--noprofile', '--norc', '-c', command], {
+    const child = childProcess.execFile('/bin/bash', ['--noprofile', '--norc', '-c', command], {
       cwd: path.resolve(__dirname, '../..'),
       env: { HOME, PATH, USER, LANG, CODEX_HOME },
       timeout: 30000, killSignal: 'SIGKILL', maxBuffer: 65536

@@ -143,3 +143,51 @@ test('empty chat opens a thread, follow-ups resume in order and stay isolated', 
     ['unrelated', 'b', undefined], ['third', 'a', 'codex-a']
   ]);
 });
+
+test('follow-up plans resume the original Codex session without fresh-only flags', async t => {
+  const id = '12345678-1234-1234-1234-123456789abc';
+  const calls = [];
+  t.mock.method(require('node:child_process'), 'execFile', (file, args, options, done) => {
+    assert.equal(file, 'codex');
+    calls.push(args);
+    const stdin = new (require('node:stream').PassThrough)();
+    const plan = calls.length === 1
+      ? { summary: 'What would you like to test?', actions: [] }
+      : { summary: 'Check disk space', actions: [{ name: 'bash', input: 'df -h' }] };
+    require('node:fs').writeFileSync(args[args.indexOf('-o') + 1], JSON.stringify(plan));
+    done(null, JSON.stringify({ type: 'thread.started', thread_id: id }));
+    return { stdin };
+  });
+  const first = await planner.plan('test', '123');
+  const second = await planner.plan('How much storage is being used on the VPS?', '123', first);
+  assert.ok(calls[0].includes('--no-subagents'));
+  assert.ok(!calls[0].includes('resume'));
+  assert.ok(calls[1].includes('resume'));
+  assert.ok(!calls[1].includes('--no-subagents'));
+  assert.deepEqual(calls[1].slice(-2), [id, '-']);
+  assert.equal(second.sessionId, first.sessionId);
+  assert.deepEqual(second.actions, [{ name: 'bash', command: 'df -h' }]);
+});
+
+test('failed resume keeps the session retryable and excludes raw errors from Discord and logs', async t => {
+  const logger = require('../src/utils/logger');
+  const errorLog = t.mock.method(logger, 'error', () => {});
+  const session = { sessionId: 'original', save: async () => {} };
+  t.mock.method(ChatSession, 'findById', async () => session);
+  let attempts = 0;
+  t.mock.method(planner, 'plan', async (_, __, saved) => {
+    assert.equal(saved.sessionId, 'original');
+    if (++attempts === 1) throw Object.assign(new Error('sensitive diagnostic'), { code: 1 });
+    return { sessionId: saved.sessionId, summary: 'Recovered', actions: [] };
+  });
+  const replies = [];
+  const channel = {
+    id: 'thread', ownerId: 'bot', isThread: () => true,
+    send: async () => ({ edit: async payload => replies.push(payload.content) })
+  };
+  const message = { channel, guild: { id: guildId }, author: { id: chatOwnerId }, content: 'test' };
+  for (let i = 0; i < 2; i++) await chat.continueThread(message, { user: { id: 'bot' } });
+  assert.deepEqual(replies, ['Could not resume the Codex session. Nothing ran.', 'Recovered']);
+  assert.equal(errorLog.mock.callCount(), 1);
+  assert.doesNotMatch(JSON.stringify(errorLog.mock.calls[0].arguments), /sensitive diagnostic/);
+});

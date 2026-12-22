@@ -139,3 +139,9 @@ from the project root with the service account's permissions, including access
 to any files and services that account can reach. There is no automatic privilege
 elevation. Review each command carefully. Bash runs noninteractively with a
 30-second timeout and a 64 KiB output limit per stream.
+
+For an opt-in integration check, run
+`CARBON_LIVE_CODEX=1 node --test tests/chat-live.test.js` on Linux. It uses the
+signed-in Codex CLI and consumes quota. It exercises two separate conversations,
+a disk usage approval that is cancelled, and a later follow-up. Discord,
+MongoDB storage and action execution are simulated.

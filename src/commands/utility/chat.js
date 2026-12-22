@@ -2,6 +2,7 @@ const { ActionRowBuilder, ButtonBuilder, ButtonStyle, ComponentType } = require(
 const { chatOwnerId, guildId, prefix } = require('../../config');
 const planner = require('../../utils/chatPlanner');
 const admin = require('../../utils/carbonAdminTools');
+const logger = require('../../utils/logger');
 
 const ChatSession = require('../../database/models/chatSession');
 const queues = new Map();
@@ -47,19 +48,25 @@ function isOwner(message) {
 async function runTurn(message, thread, request, client, session) {
   const review = await thread.send(plain('Preparing your plan. Nothing will run until you approve.'));
   let started = false;
+  let stage = session.sessionId ? 'resume the Codex session' : 'start a Codex session';
   try {
     const plan = await planner.plan(request, thread.id, session);
+    stage = 'save the chat session';
     session.sessionId = plan.sessionId;
     session.outcome = 'No actions ran.';
     await session.save();
     if (!plan.actions.length) {
+      stage = 'post the answer';
       await review.edit(plain(admin.redactSensitive(plan.summary).slice(0, 1950)));
       return;
     }
+    stage = 'confirm the plan in Discord';
     if (!await approve(review, plan, message.id)) return;
+    stage = 'save the approval';
     session.outcome = 'Execution interrupted. Check state before retrying.';
     await session.save();
     started = true;
+    stage = 'run the plan or deliver its results';
     const context = { client, guild: message.guild, message, me: message.guild.members.me };
     const outcomes = [];
     for (const [index, action] of plan.actions.entries()) {
@@ -79,10 +86,14 @@ async function runTurn(message, thread, request, client, session) {
       if (!result.ok) break;
     }
     await review.edit(plain(session.outcome));
-  } catch {
+  } catch (error) {
+    // CLI and Discord errors can contain prompts, command output and credentials.
+    logger.error(`Chat thread ${thread.id} failed to ${stage}`, {
+      type: error.name, code: error.code, signal: error.signal
+    });
     await review.edit(plain(started
       ? 'Execution or result delivery interrupted. Check the current state before retrying. Some actions may have completed.'
-      : 'Could not prepare or confirm the plan. Check the Codex CLI and session. Nothing ran.'));
+      : `Could not ${stage}. Nothing ran.`));
   }
 }
 
