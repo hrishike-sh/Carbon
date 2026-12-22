@@ -22,7 +22,7 @@ async function approve(review, plan, id) {
   await review.edit({
     ...plain(''),
     embeds: [{ title: plan.actions.some(action => action.name === 'bash')
-      ? 'Review direct VPS commands and actions' : 'Review your Carbon request', description, footer: { text: 'Results will be visible to everyone in this thread. Approval expires in 2 minutes.' } }],
+      ? 'Review direct VPS commands and actions' : 'Review your Carbon request', description, footer: { text: 'I will summarize the result here. Approval expires in 2 minutes.' } }],
     components: [new ActionRowBuilder().addComponents(
       new ButtonBuilder().setCustomId(approveId).setLabel('Approve and run').setStyle(ButtonStyle.Success),
       new ButtonBuilder().setCustomId(cancelId).setLabel('Cancel').setStyle(ButtonStyle.Secondary)
@@ -46,7 +46,7 @@ function isOwner(message) {
 }
 
 async function runTurn(message, thread, request, client, session) {
-  const review = await thread.send(plain('Preparing your plan. Nothing will run until you approve.'));
+  const review = await thread.send(plain('Working on your request...'));
   let started = false;
   let stage = session.sessionId ? 'resume the Codex session' : 'start a Codex session';
   try {
@@ -60,31 +60,41 @@ async function runTurn(message, thread, request, client, session) {
       await review.edit(plain(admin.redactSensitive(plan.summary).slice(0, 1950)));
       return;
     }
-    stage = 'confirm the plan in Discord';
-    if (!await approve(review, plan, message.id)) return;
-    stage = 'save the approval';
+    if (plan.actions.some(action => action.name === 'bash')) {
+      stage = 'confirm the plan in Discord';
+      if (!await approve(review, plan, message.id)) return;
+    }
+    stage = 'record the start of execution';
     session.outcome = 'Execution interrupted. Check state before retrying.';
     await session.save();
     started = true;
     stage = 'run the plan or deliver its results';
     const context = { client, guild: message.guild, message, me: message.guild.members.me };
-    const outcomes = [];
-    for (const [index, action] of plan.actions.entries()) {
-      const result = action.name === 'bash'
-        ? await planner.runBash(action.command)
-        : await admin.executeTool(context, action.name, action.args);
-      const output = admin.redactSensitive(JSON.stringify(result, (_, v) => typeof v === 'bigint' ? String(v) : v, 2));
-      const status = result.ok ? 'Completed' : 'Failed. Stopped';
-      outcomes.push((index + 1) + ' ' + action.name + ' ' + status);
-      session.outcome = outcomes.join('\n');
-      await session.save();
-      await thread.send({
-        ...plain('**' + (index + 1) + '/' + plan.actions.length + ' ' + action.name + '** - ' + status),
-        embeds: [{ description: '```json\n' + output.slice(0, 4000).replace(/`/g, "'") + '\n```' +
-          (output.length > 4000 ? 'Output truncated.' : '') }]
-      });
+    const results = [];
+    for (const action of plan.actions) {
+      let result;
+      if (action.name === 'vps_status') result = await planner.vpsStatus();
+      else if (action.name === 'bash') result = await planner.runBash(action.command);
+      else result = await admin.executeTool(context, action.name, action.args);
+      const data = admin.redactSensitive(JSON.stringify(result, (_, v) => typeof v === 'bigint' ? String(v) : v));
+      const limit = Math.min(12000, Math.floor(30000 / plan.actions.length));
+      results.push({ action: action.name, ok: result.ok, data: data.slice(0, limit), truncated: data.length > limit });
       if (!result.ok) break;
     }
+    const failed = !results.at(-1).ok;
+    const skipped = plan.actions.length - results.length;
+    session.outcome = failed
+      ? 'I stopped at step ' + results.length + ' because it failed.'
+      : 'I completed the requested actions.';
+    await session.save();
+    try {
+      const answer = await planner.summarize(request, { steps: results, skipped });
+      session.outcome = admin.redactSensitive(answer).slice(0, 1950);
+    } catch (error) {
+      logger.warn('Chat summary unavailable', { type: error.name, code: error.code });
+      session.outcome += ' I could not summarize the results.';
+    }
+    await session.save();
     await review.edit(plain(session.outcome));
   } catch (error) {
     // CLI and Discord errors can contain prompts, command output and credentials.
@@ -136,7 +146,7 @@ module.exports = {
       const session = await ChatSession.create({ _id: thread.id });
       const request = args.join(' ').trim();
       if (request) return runTurn(message, thread, request, client, session);
-      return thread.send(plain('Send your request here. Only you can continue this chat or approve actions.'));
+      return thread.send(plain('Send your request here. Only you can continue this chat.'));
     });
   }
 };

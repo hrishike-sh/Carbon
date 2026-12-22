@@ -129,10 +129,14 @@ history on the host, so preserve its session files across restarts.
 
 The initial request and thread contents, including approval plans, are visible
 to people with channel access. Use a private channel and leave out secrets.
-Only the owner can approve or cancel a plan in the thread. Plans expire after
-two minutes. Carbon posts detailed results in the same thread, including VPS
-output. Check that the output is safe for everyone who can read the thread.
-A failed step stops the plan without undoing earlier steps.
+Built-in Discord actions and VPS disk, memory, load and uptime checks run
+immediately for the owner. Plans containing Bash require an owner click before
+any step runs and expire after two minutes. A failed step stops the plan without
+undoing earlier steps.
+
+Carbon sends bounded results with known bot secrets redacted to a separate,
+ephemeral Codex session for a plain-language report. The thread and MongoDB
+receive the summary. Keep sensitive information out of requests and results.
 
 The planner stays read-only. Approved Bash commands run directly on the VPS
 from the project root with the service account's permissions, including access
@@ -143,5 +147,5 @@ elevation. Review each command carefully. Bash runs noninteractively with a
 For an opt-in integration check, run
 `CARBON_LIVE_CODEX=1 node --test tests/chat-live.test.js` on Linux. It uses the
 signed-in Codex CLI and consumes quota. It exercises two separate conversations,
-a disk usage approval that is cancelled, and a later follow-up. Discord,
+an automatic disk usage summary, and a later follow-up. Discord,
 MongoDB storage and action execution are simulated.

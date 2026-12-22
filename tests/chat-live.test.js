@@ -7,7 +7,7 @@ const planner = require('../src/utils/chatPlanner');
 const admin = require('../src/utils/carbonAdminTools');
 const { guildId, chatOwnerId } = require('../src/config');
 
-test('real Codex CLI resumes a cancelled request and isolates two threads', {
+test('real Codex CLI summarizes a status check and isolates two threads', {
   skip: process.env.CARBON_LIVE_CODEX !== '1'
 }, async t => {
   const records = new Map();
@@ -19,8 +19,11 @@ test('real Codex CLI resumes a cancelled request and isolates two threads', {
   t.mock.method(ChatSession, 'findById', id => ChatSession.hydrate(records.get(id)));
   const bash = t.mock.method(planner, 'runBash', async () => assert.fail('Unexpected shell action'));
   const discord = t.mock.method(admin, 'executeTool', async () => assert.fail('Unexpected Discord action'));
+  t.mock.method(planner, 'vpsStatus', async () => ({
+    ok: true, rootDiskBytes: { total: 107374182400, used: 42949672960, available: 64424509440 }
+  }));
   const client = { user: { id: 'bot' } };
-  const owner = { author: { id: chatOwnerId }, guild: { id: guildId } };
+  const owner = { author: { id: chatOwnerId }, guild: { id: guildId, members: {} } };
   function makeThread(id) {
     const edits = [];
     return {
@@ -53,12 +56,13 @@ test('real Codex CLI resumes a cancelled request and isolates two threads', {
   await Promise.all([start(a, 'test'), start(b, 'Remember the word kumquat for this chat. Just acknowledge.')]);
   const first = records.get(a.id).sessionId;
   assert.notEqual(first, records.get(b.id).sessionId);
-  const [cancelled, remembered] = await Promise.all([
+  const [answer, remembered] = await Promise.all([
     reply(a, 'how much storage is being used on the vps?'),
     reply(b, 'What word did I ask you to remember?')
   ]);
-  assert.match(cancelled, /Cancelled/);
-  assert.match(a.edits.at(-2).embeds[0].description, /\bdf\b/);
+  assert.match(answer, /40|42[.,]9/);
+  assert.doesNotMatch(answer, /rootDiskBytes|42949672960|Cancelled/);
+  assert.equal(planner.vpsStatus.mock.callCount(), 1);
   assert.match(remembered, /kumquat/i);
   const followup = await reply(a, 'What was my previous question about? Answer from chat history only.');
   assert.match(followup, /disk|storage|space/i);

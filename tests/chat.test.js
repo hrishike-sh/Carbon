@@ -40,6 +40,8 @@ for (const decision of ['approve', 'cancel', 'expired', 'failed update', 'failed
       calls.push(command);
       return { ok: true };
     });
+    const summarize = t.mock.method(planner, 'summarize', async (_, report) =>
+      report.skipped ? 'I stopped after the first step failed.' : 'I finished both steps.');
     let preview;
     let filterResults;
     const results = [];
@@ -47,6 +49,7 @@ for (const decision of ['approve', 'cancel', 'expired', 'failed update', 'failed
     const review = {
       async edit(payload) {
         if (payload.components?.length) preview = payload.embeds[0].description;
+        else results.push(payload.content);
       },
       async awaitMessageComponent({ filter }) {
         const customId = decision === 'cancel' ? 'chat:cancel:123' : 'chat:approve:123';
@@ -88,12 +91,9 @@ for (const decision of ['approve', 'cancel', 'expired', 'failed update', 'failed
     if (decision === 'approve') expected.push('ls src');
     assert.deepEqual(calls, expected);
     assert.equal(sendDM.mock.callCount(), 0);
-    if (decision === 'approve') {
-      assert.match(results[0].content, /delete_channel/);
-      assert.match(results[1].content, /bash/);
-    }
-    if (decision === 'failed action') assert.match(results[0].content, /Failed/);
-    assert.equal(results.length, expected.length ? expected.length - 1 : 0);
+    assert.equal(summarize.mock.callCount(), expected.length > 1 ? 1 : 0);
+    if (decision === 'approve') assert.deepEqual(results, ['I finished both steps.']);
+    if (decision === 'failed action') assert.deepEqual(results, ['I stopped after the first step failed.']);
   });
 }
 
@@ -191,3 +191,31 @@ test('failed resume keeps the session retryable and excludes raw errors from Dis
   assert.equal(errorLog.mock.callCount(), 1);
   assert.doesNotMatch(JSON.stringify(errorLog.mock.calls[0].arguments), /sensitive diagnostic/);
 });
+
+for (const fail of [false, true]) {
+  test('automatic Discord and status checks never post raw data, summary failure=' + fail, async t => {
+    const edits = [];
+    const session = { save: async () => {} };
+    t.mock.method(ChatSession, 'create', async () => session);
+    t.mock.method(planner, 'plan', async () => ({
+      sessionId: 'test',
+      actions: [{ name: 'list_roles', args: {} }, { name: 'vps_status', args: {} }]
+    }));
+    t.mock.method(admin, 'executeTool', async () => ({ ok: true, data: 'raw result' }));
+    t.mock.method(planner, 'vpsStatus', async () => ({ ok: true, used: 42 }));
+    t.mock.method(planner, 'summarize', async (_, results) => {
+      if (fail) throw new Error('private data');
+      return 'I checked both. Disk usage is ' + JSON.parse(results.steps[1].data).used + ' GB.';
+    });
+    const review = { edit: async payload => edits.push(payload) };
+    await chat.execute({
+      id: '123', guild: { id: guildId, members: {} }, channel: { isThread: () => false },
+      startThread: async () => ({ id: '123', send: async () => review }),
+      author: { id: chatOwnerId }
+    }, ['check'], {});
+    assert.equal(edits.length, 1);
+    assert.equal(edits[0].content, session.outcome);
+    assert.match(session.outcome, fail ? /could not summarize/ : /42 GB/);
+    assert.doesNotMatch(JSON.stringify(edits), /private data|raw result|Approve/);
+  });
+}
