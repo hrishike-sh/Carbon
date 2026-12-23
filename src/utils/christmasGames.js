@@ -32,7 +32,7 @@ function sleigh() {
   return {
     prompt: 'Wait for the green light! An early launch knocks you out.',
     labels: ['🛷 Launch'],
-    delay: randomInt(3000, 8001), allowEarly: true,
+    delay: randomInt(2000, 5001), allowEarly: true,
     reveal: '🟢 **GO!** Launch Santa’s sleigh!',
     play: (_, key, ready) => ready ? win('Liftoff!') : out('Too soon! Your sleigh is grounded.')
   };
@@ -43,8 +43,8 @@ function bells() {
   const notes = Array.from({ length: 5 }, () => randomInt(4));
   const tune = notes.map(i => labels[i]).join(' ');
   return {
-    prompt: 'One attempt! Memorize this carol. The bells disappear in 6 seconds.\n\n' + tune,
-    labels, delay: 6000, reveal: 'Play the five bells in order from memory. One wrong note and you are out!',
+    prompt: 'One attempt! Memorize this carol. The bells disappear in 4 seconds.\n\n' + tune,
+    labels, delay: 4000, reveal: 'Play the five bells in order from memory. One wrong note and you are out!',
     answer: tune,
     play: sequence(labels, notes)
   };
@@ -53,7 +53,7 @@ function bells() {
 function stockings() {
   const target = randomInt(1, 26);
   return {
-    prompt: 'An elf hid a golden stocking behind door 1–25. You get five guesses and a higher or lower clue each time.',
+    prompt: 'An elf hid a golden stocking behind door 1–25. You get five guesses and a higher or lower clue each time. Tap your last door again to restore your clue.',
     labels: Array.from({ length: 25 }, (_, i) => String(i + 1)),
     answer: 'Door ' + target,
     play(player, key) {
@@ -130,23 +130,6 @@ function workshop() {
   };
 }
 
-function drop() {
-  let house = randomInt(5);
-  return {
-    prompt: 'Drop two gifts down the chimney in a row. Wind blows each gift **one lane** in the arrow’s direction. Pick its release lane.',
-    frame() {
-      house = (house + pick([1, 4])) % 5;
-      const wind = house === 0 ? -1 : house === 4 ? 1 : pick([-1, 1]);
-      const release = house - wind;
-      return {
-        text: 'Wind ' + (wind === 1 ? '➡️' : '⬅️') + '\n' + track(house, '🏠', '🌲'),
-        labels: lanes,
-        play: (p, key) => score(p, key === release, 2, key === release ? '🎁 Delivered!' : 'Into a snowdrift!')
-      };
-    }
-  };
-}
-
 function slalom() {
   let gap = 2;
   return {
@@ -169,58 +152,12 @@ function slalom() {
   };
 }
 
-function shuffleCups() {
-  let gift = randomInt(3);
-  return {
-    prompt: 'Remember the gift. Follow four stocking swaps, then pick its hiding place. **One guess!**',
-    interval: 3000,
-    frame(turn) {
-      const labels = ['1', '2', '3'];
-      if (!turn) return { labels, text: labels.map((_, i) => i === gift ? '🎁' : '🧦').join('  '), disabled: true };
-      if (turn <= 4) {
-        const [a, b] = shuffle([0, 1, 2]);
-        if (gift === a) gift = b;
-        else if (gift === b) gift = a;
-        return { labels, disabled: true, text: 'Swap ' + turn + '/4 · **' + (a + 1) + ' ↔ ' + (b + 1) + '**\n' +
-          labels.map((_, i) => i === a || i === b ? '🧦' : '➖').join('  ') };
-      }
-      return {
-        labels, text: '🧦  🧦  🧦\nWhere is the gift?', final: true,
-        play: (_, key) => key === gift ? win('🎁 Stocking ' + (gift + 1) + '!') : out('Just coal!')
-      };
-    }
-  };
-}
-
-function rooftop() {
-  let santa = 0;
-  let direction = 1;
-  let chimney = randomInt(2, 5);
-  return {
-    prompt: 'Santa moves one roof per tick and bounces at the ends. Press **Jump** only when he is directly above 🏠. Land twice. A mistimed jump knocks you out!',
-    frame() {
-      const aligned = santa === chimney;
-      const text = track(santa, '🎅') + '\n' + track(chimney, '🏠', '🏚️');
-      if (santa === 0 || santa === 4) direction = santa === 0 ? 1 : -1;
-      if (aligned) chimney = pick([0, 1, 2, 3, 4].filter(i => Math.abs(i - santa) >= 2));
-      santa += direction;
-      return {
-        text, labels: ['🪂 Jump'],
-        play: p => aligned ? score(p, true, 2, 'Perfect landing!') : out('You landed in a snowbank!')
-      };
-    }
-  };
-}
-
 module.exports = [
-  ['🛷 Sleigh Launch', sleigh, 25],
-  ['🔔 Carol Echo', bells, 50],
-  ['🧦 Golden Stocking', stockings, 40],
-  ['✉️ Letters to Santa', letters, 50],
-  ['⛄ Snowman Sniper', snowman, 50],
-  ['🧸 Workshop Conveyor', workshop, 50],
-  ['🌬️ Chimney Crosswind', drop, 45],
-  ['🎿 Sleigh Slalom', slalom, 65],
-  ['🧦 Stocking Shuffle', shuffleCups, 55],
-  ['🎅 Rooftop Hop', rooftop, 50]
-].map(([title, create, prize]) => ({ title, create, prize }));
+  [1, '🛷 Sleigh Launch', sleigh, 25, 12],
+  [2, '🔔 Carol Echo', bells, 50, 18],
+  [3, '🧦 Golden Stocking', stockings, 40, 20],
+  [4, '✉️ Letters to Santa', letters, 50, 20],
+  [5, '⛄ Snowman Sniper', snowman, 50, 15],
+  [6, '🧸 Workshop Conveyor', workshop, 50, 18],
+  [8, '🎿 Sleigh Slalom', slalom, 65, 20],
+].map(([id, title, create, prize, duration]) => ({ id, title, create, prize, duration }));

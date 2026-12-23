@@ -1,4 +1,4 @@
-const { ActionRowBuilder, ButtonBuilder, ButtonStyle } = require('discord.js');
+const { ActionRowBuilder, ButtonBuilder, ButtonStyle, RESTJSONErrorCodes } = require('discord.js');
 const { ids, prefix } = require('../../config');
 const Presents = require('../../database/models/presents');
 const games = require('../../utils/christmasGames');
@@ -6,6 +6,7 @@ const { successEmbed } = require('../../utils/embeds');
 const logger = require('../../utils/logger');
 
 const active = new Set();
+const turnMs = 1500;
 const report = error => logger.error('Christmas minigame failed', error);
 
 function controls(frame, phase) {
@@ -19,22 +20,39 @@ function controls(frame, phase) {
       .setStyle(phase === 'wait' ? ButtonStyle.Secondary : ButtonStyle.Primary)
       .setDisabled(Boolean(frame.disabled || (phase === 'wait' && !frame.allowEarly))));
   });
+  if (rows.length < 5) {
+    rows.push(new ActionRowBuilder().addComponents(new ButtonBuilder()
+      .setCustomId('mg:restore').setLabel('Restore feedback').setStyle(ButtonStyle.Secondary)));
+  }
   return rows;
 }
 
 // Acknowledge each click immediately, but serialize edits on the first reply.
-function feedback(player, click, content) {
+function feedback(player, click, content, restore = false) {
+  player.content = content;
   if (!player.first) {
     player.first = click;
+    player.edit = text => click.editReply({ content: text });
     player.pending = click.reply({ content, flags: 64 }).catch(report);
     return;
   }
-  click.deferUpdate().catch(report);
-  player.pending = player.pending.then(() => player.first.editReply({ content })).catch(report);
+  const ack = click.deferUpdate().catch(report);
+  player.pending = player.pending.then(async () => {
+    if (!restore) {
+      try {
+        return await player.edit(content);
+      } catch (error) {
+        if (![RESTJSONErrorCodes.UnknownMessage, RESTJSONErrorCodes.UnknownWebhook].includes(error.code)) throw error;
+      }
+    }
+    await ack;
+    const replacement = await click.followUp({ content, flags: 64 });
+    player.edit = text => click.webhook.editMessage(replacement.id, { content: text });
+  }).catch(report);
 }
 
 async function runRound(message, entry) {
-  const { title, prize } = entry;
+  const { title, prize, duration } = entry;
   const game = entry.create();
   const players = new Map();
   const card = (description, components = [], footer) => ({
@@ -42,7 +60,6 @@ async function runRound(message, entry) {
     components,
     allowedMentions: { parse: [], repliedUser: false }
   });
-  const duration = 60;
   let turn = 0;
   let frame = game.frame?.(turn) || game;
   let phase = game.delay ? 'wait' : game.frame ? '0' : 'go';
@@ -50,10 +67,10 @@ async function runRound(message, entry) {
     [phase === 'go' && game.reveal ? game.reveal : game.prompt, frame.text].filter(Boolean).join('\n\n'),
     game.accepts ? [] : controls(frame, phase),
     `First to win earns ${prize} presents • ${duration}s` +
-      (game.frame && !frame.disabled && !frame.final ? ` • Turn ${turn + 1} • One move per turn` : '')
+      (game.frame ? ` • Turn ${turn + 1} • One move per turn` : '')
   );
   const post = await message.reply(board());
-  const time = duration * 1000 + (game.delay || 0);
+  const time = duration * 1000;
   const collector = game.accepts
     ? message.channel.createMessageCollector({
         time, filter: m => !m.author.bot && !m.webhookId && game.accepts(m.content)
@@ -70,14 +87,14 @@ async function runRound(message, entry) {
         phase = String(turn);
       } else phase = 'go';
       editing = post.edit(board()).then(() => {
-        if (game.frame && !frame.final && !collector.ended) schedule(game.interval || 2500);
+        if (game.frame && !collector.ended) schedule(turnMs);
       }).catch(error => {
         report(error);
         collector.stop('error');
       });
     }, delay);
   }
-  if (game.delay || game.frame) schedule(game.delay || game.interval || 2500);
+  if (game.delay || game.frame) schedule(game.delay || turnMs);
 
   collector.on('collect', click => {
     if (winner || collector.ended) return;
@@ -91,11 +108,16 @@ async function runRound(message, entry) {
     const id = click.user.id;
     const player = players.get(id) || {};
     players.set(id, player);
-    if (player.out || (game.frame && (clickedPhase !== phase || frame.disabled || player.last === turn))) {
+    // The 25-door board fills all five rows, so its last guess doubles as restore.
+    if (clickedPhase === 'restore' || (game.labels?.length === 25 && player.lastDoor === index)) {
+      return feedback(player, click, player.content || 'Make your first move to see your progress.', true);
+    }
+    if (player.out || (game.frame && (clickedPhase !== phase || player.last === turn))) {
       return click.deferUpdate().catch(report);
     }
     if (clickedPhase === 'wait' && !game.allowEarly) return click.deferUpdate().catch(report);
     player.last = turn;
+    player.lastDoor = index;
     const result = frame.play(player, Number(index), clickedPhase === 'go');
     if (result.out) player.out = true;
     if (!result.won) {
@@ -134,8 +156,9 @@ module.exports = {
   name: 'mg',
   async execute(message, args) {
     if (message.guild?.id !== ids.guildId || !ids.devUserIds.includes(message.author.id)) return;
-    if (!/^(?:[1-9]|10)$/.test(args[0])) {
-      const menu = games.map(({ title, prize }, i) => `**${i + 1}**  ${title} · ${prize} 🎁`).join('\n');
+    const entry = games.find(game => String(game.id) === args[0]);
+    if (!entry) {
+      const menu = games.map(({ id, title, prize, duration }) => `**${id}**  ${title} · ${duration}s · ${prize} 🎁`).join('\n');
       return message.reply({ embeds: [successEmbed({
         title: '🎄 North Pole Arcade',
         description: menu + `\n\nLaunch with \`${prefix}mg <number>\`. Anyone here can play for real presents.`,
@@ -146,7 +169,7 @@ module.exports = {
     if (active.has(id)) return message.reply('Finish the current minigame in this channel first!');
     active.add(id);
     try {
-      await runRound(message, games[Number(args[0]) - 1]);
+      await runRound(message, entry);
     } finally {
       active.delete(id);
     }
