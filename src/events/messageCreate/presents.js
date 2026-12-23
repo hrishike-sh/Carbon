@@ -1,5 +1,5 @@
 const config = require('../../config');
-const Database = require('../../database/models/presents-dec-24');
+const Database = require('../../database/models/presents');
 
 const CooldownSet = new Set();
 

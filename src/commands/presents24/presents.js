@@ -3,7 +3,7 @@ const {
   ButtonBuilder,
   ButtonStyle
 } = require('discord.js');
-const Database = require('../../database/models/presents-dec-24');
+const Database = require('../../database/models/presents');
 const { successEmbed } = require('../../utils/embeds');
 
 module.exports = {
@@ -87,7 +87,7 @@ module.exports = {
       }> - **${value.amount.toLocaleString()}**\n`;
     });
     const LeaderboardEmbed = successEmbed({
-      description,
+      description: description || 'No presents collected yet. Chat to earn some!',
       title: '<:p24emj:1317523800946114652> Leaderboard',
       timestamp: true
     });
