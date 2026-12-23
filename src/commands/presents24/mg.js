@@ -8,18 +8,29 @@ const logger = require('../../utils/logger');
 const active = new Set();
 const report = error => logger.error('Christmas minigame failed', error);
 
-function controls(game, ready) {
+function controls(frame, phase) {
   const rows = [];
-  const width = 5;
-  game.labels.forEach((label, i) => {
+  const width = frame.width || 5;
+  frame.labels.forEach((label, i) => {
     if (i % width === 0) rows.push(new ActionRowBuilder());
     rows.at(-1).addComponents(new ButtonBuilder()
-      .setCustomId(`mg:${ready ? 'go' : 'wait'}:${i}`)
+      .setCustomId(`mg:${phase}:${i}`)
       .setLabel(label)
-      .setStyle(ready ? ButtonStyle.Primary : ButtonStyle.Secondary)
-      .setDisabled(!ready && !game.allowEarly));
+      .setStyle(phase === 'wait' ? ButtonStyle.Secondary : ButtonStyle.Primary)
+      .setDisabled(Boolean(frame.disabled || (phase === 'wait' && !frame.allowEarly))));
   });
   return rows;
+}
+
+// Acknowledge each click immediately, but serialize edits on the first reply.
+function feedback(player, click, content) {
+  if (!player.first) {
+    player.first = click;
+    player.pending = click.reply({ content, flags: 64 }).catch(report);
+    return;
+  }
+  click.deferUpdate().catch(report);
+  player.pending = player.pending.then(() => player.first.editReply({ content })).catch(report);
 }
 
 async function runRound(message, entry) {
@@ -31,46 +42,75 @@ async function runRound(message, entry) {
     components,
     allowedMentions: { parse: [], repliedUser: false }
   });
-  const duration = game.duration || 60;
-  const board = ready => card(
-    ready && game.reveal ? game.reveal : game.prompt,
-    controls(game, ready),
-    `First to win earns ${prize} presents • ${duration}s • Anyone can play`
+  const duration = 60;
+  let turn = 0;
+  let frame = game.frame?.(turn) || game;
+  let phase = game.delay ? 'wait' : game.frame ? '0' : 'go';
+  const board = () => card(
+    [phase === 'go' && game.reveal ? game.reveal : game.prompt, frame.text].filter(Boolean).join('\n\n'),
+    game.accepts ? [] : controls(frame, phase),
+    `First to win earns ${prize} presents • ${duration}s` +
+      (game.frame && !frame.disabled && !frame.final ? ` • Turn ${turn + 1} • One move per turn` : '')
   );
-  const post = await message.reply(board(!game.delay));
-  const collector = post.createMessageComponentCollector({ time: duration * 1000 + (game.delay || 0) });
+  const post = await message.reply(board());
+  const time = duration * 1000 + (game.delay || 0);
+  const collector = game.accepts
+    ? message.channel.createMessageCollector({
+        time, filter: m => !m.author.bot && !m.webhookId && game.accepts(m.content)
+      })
+    : post.createMessageComponentCollector({ time });
   let winner;
-  let reveal;
-  if (game.delay) {
-    reveal = setTimeout(() => {
-      post.edit(board(true)).catch(error => {
+  let timer;
+  let editing;
+  function schedule(delay) {
+    timer = setTimeout(() => {
+      if (collector.ended) return;
+      if (game.frame) {
+        frame = game.frame(++turn);
+        phase = String(turn);
+      } else phase = 'go';
+      editing = post.edit(board()).then(() => {
+        if (game.frame && !frame.final && !collector.ended) schedule(game.interval || 2500);
+      }).catch(error => {
         report(error);
         collector.stop('error');
       });
-    }, game.delay);
+    }, delay);
   }
+  if (game.delay || game.frame) schedule(game.delay || game.interval || 2500);
 
   collector.on('collect', click => {
-    if (winner || collector.ended || click.user.bot) return;
-    const [, phase, index] = click.customId.split(':');
+    if (winner || collector.ended) return;
+    if (game.accepts) {
+      winner = { id: click.author.id, detail: game.answer };
+      collector.stop('won');
+      return;
+    }
+    if (click.user.bot) return;
+    const [, clickedPhase, index] = click.customId.split(':');
     const id = click.user.id;
     const player = players.get(id) || {};
     players.set(id, player);
-    const reply = content => click.reply({ content, flags: 64 }).catch(report);
-    if (player.out) return reply('You’re out for this round. Watch for the next one!');
-    if (phase === 'wait' && !game.allowEarly) return reply('Wait for the bells to disappear!');
-    const result = game.play(player, Number(index), phase === 'go');
+    if (player.out || (game.frame && (clickedPhase !== phase || frame.disabled || player.last === turn))) {
+      return click.deferUpdate().catch(report);
+    }
+    if (clickedPhase === 'wait' && !game.allowEarly) return click.deferUpdate().catch(report);
+    player.last = turn;
+    const result = frame.play(player, Number(index), clickedPhase === 'go');
     if (result.out) player.out = true;
-    if (!result.won) return reply(result.detail + (result.out ? ' You’re out this round.' : ''));
+    if (!result.won) {
+      return feedback(player, click, result.detail + (result.out ? ' You’re out this round.' : ''));
+    }
 
-    // Claim the round synchronously before any Discord or database calls.
     winner = { id, detail: result.detail };
-    click.deferUpdate().catch(report);
+    if (player.first) feedback(player, click, '🏆 You won! ' + result.detail);
+    else click.deferUpdate().catch(report);
     collector.stop('won');
   });
 
   const reason = await new Promise(resolve => collector.once('end', (_, reason) => resolve(reason)));
-  clearTimeout(reveal);
+  clearTimeout(timer);
+  await editing;
   if (reason !== 'won') {
     if (reason === 'time' || reason === 'error') {
       const answer = game.answer ? '\nAnswer: ' + game.answer : '';

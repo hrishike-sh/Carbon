@@ -15,29 +15,6 @@ function solve(game, keys) {
   return false;
 }
 
-test('all ten games have playable winning paths', t => {
-  assert.equal(games.length, 10);
-  for (let round = 0; round < 30; round++) {
-    const [launch, bells, doors, word, route, , lights, bag, vault] = games.map(g => g.create());
-    assert.ok(launch.play({}, 0, false).out);
-    assert.ok(solve(launch, [0]));
-    for (const game of [bells, word, vault]) {
-      assert.ok(solve(game, [...game.answer.replaceAll(' ', '')].map(label => game.labels.indexOf(label))));
-    }
-    assert.ok(solve(doors, [Number(doors.answer.split(' ')[1]) - 1]));
-    assert.ok(Array.from({ length: 64 }, (_, path) =>
-      Array.from({ length: 6 }, (_, i) => 1 + ((path >> i) & 1))
-    ).some(keys => solve(route, keys)));
-    assert.ok(Array.from({ length: 25 }, (_, i) => [i % 5, Math.floor(i / 5)]).some(keys => solve(lights, keys)));
-    assert.ok(solve(bag, bag.answer.split(' + ').map(w => bag.labels.indexOf(parseInt(w) + ' kg'))));
-  }
-  t.mock.method(require('node:crypto'), 'randomInt', min => min === 2 ? 6 : 0);
-  assert.ok(solve(games[5].create(), [0, 0, 0, 1]));
-  assert.ok(!solve(games[5].create(), [0, 0, 0, 0, 1]));
-  assert.ok(solve(games[9].create(), [1, 1, 1]));
-  assert.ok(!solve(games[9].create(), [2, 2, 2]));
-});
-
 function fixture() {
   const collector = new EventEmitter();
   collector.stop = reason => collector.emit('end', [], reason);
@@ -47,14 +24,16 @@ function fixture() {
     createMessageComponentCollector: () => collector
   };
   const message = {
-    author: { id: ids.devUserIds[0] }, guild: { id: ids.guildId }, channel: { id: 'arcade' },
+    author: { id: ids.devUserIds[0] }, guild: { id: ids.guildId }, channel: { id: 'arcade', createMessageCollector({ filter }) { collector.filter = filter; return collector; } },
     reply: async payload => { posts.push(payload); return post; }
   };
+  const replies = [];
   const click = (id, customId) => collector.emit('collect', {
     user: { id }, customId, deferUpdate: async () => {},
-    reply: async payload => assert.equal(payload.flags, 64)
+    reply: async payload => { assert.equal(payload.flags, 64); replies.push(['first', id, payload.content]); },
+    editReply: async payload => replies.push(['edit', id, payload.content])
   });
-  return { collector, posts, message, click };
+  return { collector, posts, message, click, replies };
 }
 
 test('developer menu, valid Discord components, one game per channel and timeout cleanup', async t => {
@@ -63,7 +42,7 @@ test('developer menu, valid Discord components, one game per channel and timeout
   await command.execute({ ...message, author: { id: 'other' } }, ['2']);
   assert.equal(posts.length, 0);
   await command.execute(message, []);
-  assert.match(posts.pop().embeds[0].toJSON().description, /Snowball Showdown/);
+  assert.match(posts.pop().embeds[0].toJSON().description, /Rooftop Hop/);
   for (let i = 1; i <= 10; i++) {
     const running = command.execute(message, [String(i)]);
     await Promise.resolve();
@@ -92,4 +71,107 @@ test('early launches eliminate only that player and two winning clicks pay once'
   assert.equal(update.mock.callCount(), 1);
   assert.deepEqual(update.mock.calls[0].arguments, [{ userId: 'winner' }, { $inc: { amount: 25 } }, { upsert: true }]);
   assert.deepEqual(posts.at(-1).components, []);
+});
+
+test('bells eliminate on the first mistake and reuse the first private response', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const update = t.mock.method(Presents, 'updateOne', async () => {});
+  const { message, posts, click, replies } = fixture();
+  const running = command.execute(message, ['2']);
+  await Promise.resolve();
+  const notes = posts[0].embeds[0].data.description.split('\n').at(-1).split(' ');
+  const keys = notes.map(note => games[1].create().labels.indexOf(note));
+  t.mock.timers.tick(6000);
+  click('a', 'mg:go:' + keys[0]);
+  click('a', 'mg:go:' + ((keys[1] + 1) % 4));
+  for (const id of ['a', 'b']) for (const key of keys) click(id, 'mg:go:' + key);
+  await running;
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(update.mock.calls[0].arguments[0].userId, 'b');
+  for (const id of ['a', 'b']) assert.equal(replies.filter(([kind, who]) => kind === 'first' && who === id).length, 1);
+  assert.equal(replies.filter(([, id]) => id === 'a').length, 2);
+  assert.match(replies.at(-1)[2], /You won/);
+});
+
+test('chat scramble only accepts a human typing the complete answer', async t => {
+  const game = games[3].create();
+  assert.notEqual(game.prompt.split('## ')[1].replaceAll(' ', ''), game.answer);
+  t.mock.method(games[3], 'create', () => game);
+  const update = t.mock.method(Presents, 'updateOne', async () => {});
+  const { message, collector, posts } = fixture();
+  const running = command.execute(message, ['4']);
+  await Promise.resolve();
+  assert.deepEqual(posts[0].components, []);
+  const answer = { author: { id: 'human' }, content: '  ' + game.answer.toLowerCase() };
+  assert.equal(collector.filter({ ...answer, author: { bot: true } }), false);
+  assert.equal(collector.filter({ ...answer, content: 'maybe ' + game.answer }), false);
+  assert.equal(collector.filter(answer), true);
+  collector.emit('collect', answer);
+  await running;
+  assert.equal(update.mock.calls[0].arguments[0].userId, 'human');
+});
+
+test('moving snowman ignores old frames and double throws and stops on a win', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const update = t.mock.method(Presents, 'updateOne', async () => {});
+  const { message, posts, click, replies, collector } = fixture();
+  collector.once('end', () => { collector.ended = true; });
+  const running = command.execute(message, ['5']);
+  await Promise.resolve();
+  let previous;
+  for (let turn = 0; turn < 3; turn++) {
+    const buttons = posts.at(-1).components.flatMap(row => row.toJSON().components);
+    const target = buttons.find(b => b.label === '⛄').custom_id;
+    if (previous) click('a', previous);
+    click('a', target);
+    click('a', target);
+    previous = target;
+    await new Promise(resolve => setImmediate(resolve));
+    t.mock.timers.tick(2500);
+  }
+  await running;
+  assert.equal(replies.length, 3);
+  assert.equal(update.mock.callCount(), 1);
+  assert.equal(posts.length, 4);
+});
+
+test('moving puzzles can be solved from the displayed clues', () => {
+  for (let round = 0; round < 30; round++) {
+    const [launch, bells, doors, , , belt, wind, race, cups, roofs] = games.map(g => g.create());
+    assert.ok(solve(launch, [0]));
+    assert.ok(solve(bells, bells.answer.split(' ').map(note => bells.labels.indexOf(note))));
+    assert.ok(solve(doors, [Number(doors.answer.split(' ')[1]) - 1]));
+    const order = belt.prompt.split('\n').at(-1).split(' → ');
+    const player = {};
+    for (const [turn, toy] of order.entries()) {
+      const frame = belt.frame(turn);
+      assert.equal(!!frame.play(player, frame.labels.indexOf(toy)).won, turn === 3);
+    }
+    const pilot = {};
+    for (let turn = 0; turn < 2; turn++) {
+      const frame = wind.frame(turn);
+      const house = frame.text.split('\n')[1].split(' ').indexOf('🏠');
+      assert.equal(!!frame.play(pilot, house + (frame.text.includes('➡️') ? -1 : 1)).won, turn === 1);
+    }
+    const rider = {};
+    for (let turn = 0; turn < 5; turn++) {
+      const frame = race.frame(turn);
+      const [from, to] = frame.text.split('\n').map(line => line.split(' '));
+      assert.equal(!!frame.play(rider, to.indexOf('🟦') - from.indexOf('🛷') + 1).won, turn === 4);
+    }
+    let gift = cups.frame(0).text.split('  ').indexOf('🎁');
+    for (let turn = 1; turn <= 4; turn++) {
+      const [a, b] = cups.frame(turn).text.split('\n')[1].split('  ').flatMap((icon, i) => icon === '🧦' ? [i] : []);
+      if (gift === a) gift = b;
+      else if (gift === b) gift = a;
+    }
+    assert.ok(cups.frame(5).play({}, gift).won);
+    const jumper = {};
+    for (let turn = 0; turn < 16; turn++) {
+      const frame = roofs.frame(turn);
+      const [top, bottom] = frame.text.split('\n').map(line => line.split(' '));
+      if (top.indexOf('🎅') === bottom.indexOf('🏠') && frame.play(jumper).won) break;
+    }
+    assert.equal(jumper.points, 2);
+  }
 });
