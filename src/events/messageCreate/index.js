@@ -17,6 +17,7 @@ const handlers = [
   { name: 'lastping', execute: require('./lastping').execute },
   { name: 'mafia', execute: require('./mafia').execute, acceptsBotMessages: true },
   { name: 'presents', execute: require('./presents').execute },
+  { name: 'christmasGames', execute: require('./christmasGames').execute },
   { name: 'tot', execute: require('./tot').execute }
 ];
 

@@ -187,3 +187,43 @@ test('moving puzzles can be solved from the displayed clues', () => {
     }
   }
 });
+
+test('random games require active chat, share the manual lock and cool down per channel', async t => {
+  const handler = require('../src/events/messageCreate/christmasGames');
+  const { ChannelType } = require('discord.js');
+  const { message, collector, posts } = fixture();
+  let now = 100000;
+  t.mock.method(Date, 'now', () => now);
+  t.mock.method(Math, 'random', () => 0);
+  message.content = 'hello';
+  message.client = { user: {} };
+  Object.assign(message.channel, {
+    type: ChannelType.GuildText,
+    permissionsFor: () => ({ has: () => true }),
+    send: message.reply
+  });
+  const chat = () => handler.execute(message);
+  await handler.execute({ ...message, author: { bot: true } });
+  await handler.execute({ ...message, content: 'fh presents' });
+  await chat();
+  now += 61000;
+  for (let i = 0; i < 4; i++) await chat();
+  assert.equal(posts.length, 0);
+  const running = chat();
+  await Promise.resolve();
+  assert.match(posts[0].embeds[0].data.title, /Sleigh Launch/);
+  await command.execute(message, ['2']);
+  assert.match(posts.pop(), /Finish/);
+  collector.stop('time');
+  await running;
+  now += 599999;
+  for (let i = 0; i < 6; i++) await chat();
+  assert.equal(posts.length, 2);
+  now++;
+  for (let i = 0; i < 4; i++) await chat();
+  const next = chat();
+  await Promise.resolve();
+  assert.equal(posts.length, 3);
+  collector.stop('time');
+  await next;
+});

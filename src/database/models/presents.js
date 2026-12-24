@@ -6,4 +6,4 @@ const presentSchema = new Schema({
 });
 
 // Keep previous seasons intact when switching the active collection.
-module.exports = model('Present', presentSchema, 'presents26');
+module.exports = model('Present', presentSchema, 'presents26_live');
