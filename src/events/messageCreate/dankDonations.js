@@ -119,10 +119,11 @@ async function promptForItemPrice(message, donorId, name, quantity) {
   );
   if (pending.prompted || pending.credited) return;
 
+  const lookupName = name.toLowerCase().replace(/\s+/g, '');
   await message.reply({
     embeds: [infoEmbed({
       title: 'Item Donation Pending',
-      description: `<@${donorId}>, use ${dankItemCommand} in this channel and select **${name}**, or paste \`pls item ${name}\` here. I’ll log your donation at Dank Memer’s market average.`
+      description: `<@${donorId}>, use ${dankItemCommand} in this channel and select **${name}**, or paste \`pls item ${lookupName}\` here. I’ll log your donation at Dank Memer’s market average.`
     })],
     ...replyOptions(donorId, message.id)
   });
