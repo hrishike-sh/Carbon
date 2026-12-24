@@ -12,6 +12,7 @@ module.exports = {
 
   channels: {
     commandLog: '913359587317522432',
+    donationLog: '1585553945957503026',
     errorLog: '1176219409149341817',
     mafiaLog: '1340975244122259506',
     mafiaTranscriptNotice: '858295915428315136',

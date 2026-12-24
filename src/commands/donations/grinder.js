@@ -2,6 +2,7 @@ const DATABASE = require('../../database/models/grinder_dono');
 const config = require('../../config');
 const { parseAmount } = require('../../utils/validators');
 const { Theme } = require('../../utils/embeds');
+const logDonation = require('../../utils/donationLog');
 
 module.exports = {
   name: 'grinder',
@@ -18,8 +19,8 @@ module.exports = {
     if (!user)
       return message.reply({ content: `Could not find any user in this server with the ID '${userId}'!` });
 
-    const action = args.shift();
-    if (!action || !['add', 'remove', '+', '-'].includes(action.toLowerCase()))
+    const action = args.shift()?.toLowerCase();
+    if (!['add', 'remove', '+', '-'].includes(action))
       return message.reply(eg);
 
     let amount = args.shift();
@@ -30,9 +31,11 @@ module.exports = {
     if (!dbUser) {
       dbUser = new DATABASE({ userID: userId, guildID: message.guild.id, amount: 0 });
     }
-    if (['add', '+'].includes(action)) {
-      dbUser.amount += amount;
-      await dbUser.save();
+    const change = ['add', '+'].includes(action) ? amount : -amount;
+    dbUser.amount += change;
+    await dbUser.save();
+    await logDonation(message, { donorId: userId, amount: change, total: dbUser.amount, command: 'fh g' });
+    if (change > 0) {
       return message.reply({
         embeds: [
           {
@@ -44,8 +47,6 @@ module.exports = {
         ]
       });
     } else {
-      dbUser.amount -= amount;
-      await dbUser.save();
       return message.reply({
         embeds: [
           {

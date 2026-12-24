@@ -9,6 +9,44 @@ const logger = require('../src/utils/logger');
 const { editMessageSafely } = require('../src/utils/messages');
 const pingRole = require('../src/slash-commands/mods/ping-role');
 
+function captureDonationLogs(logs) {
+  return {
+    async fetch(id) {
+      return { async send(payload) {
+        logs.push({ id, embed: payload.embeds[0].toJSON() });
+      } };
+    }
+  };
+}
+
+test('manual donation logs identify staff, donor, change and updated total', async t => {
+  const service = require('../src/database/services/donationService');
+  const logs = [];
+  const message = {
+    id: '111', guildId: '222', channelId: '333', author: { id: '444' },
+    guild: { id: '222', channels: captureDonationLogs(logs), members: { fetch: async () => ({}) } },
+    reply: async () => {}
+  };
+  t.mock.method(service, 'adjustMainDonation', async (_, guild, amount) => ({ messages: 5000 + amount }));
+  for (const [name, model] of [['grinder', 'grinder_dono'], ['karuta', 'tickets']]) {
+    t.mock.method(require('../src/database/models/' + model), 'findOne', async () => ({ amount: 5000, save: async () => {} }));
+    await require('../src/commands/donations/' + name).execute(message, ['555', 'remove', '1k']);
+  }
+  const main = require('../src/commands/donations/donoadd');
+  await main.execute(message, ['555', '-', '1k']);
+  await main.execute(message, ['555', 'ADD', '1k']);
+  assert.equal(logs.length, 4);
+  for (const [i, { id, embed }] of logs.entries()) {
+    assert.equal(id, '1585553945957503026');
+    const fields = Object.fromEntries(embed.fields.map(f => [f.name, f.value]));
+    assert.match(fields.Donor, /<@555>/);
+    assert.equal(fields.Source, 'Manual (`fh ' + 'gkdd'[i] + '`) by <@444>');
+    assert.match(fields[i === 3 ? 'Amount added' : 'Amount removed'], /1,000/);
+    assert.match(fields['Total donated'], i === 3 ? /6,000/ : /4,000/);
+    assert.ok(fields.Messages.includes('https://discord.com/channels/222/333/111'));
+  }
+});
+
 test('Dank Memer processing edits preserve the donor until success without adding twice', async (t) => {
   const config = require('../src/config');
   const donationService = require('../src/database/services/donationService');
@@ -18,6 +56,7 @@ test('Dank Memer processing edits preserve the donor until success without addin
   const messageId = '1678330616947019787';
   const replies = [];
   const receipts = new Set();
+  const logs = [];
   const heldRoles = new Set(config.roles.donationMilestones.slice(0, -1).map(({ roleId }) => roleId));
   const addedRoles = [];
   const adjust = t.mock.method(donationService, 'adjustMainDonation', async (userId, guildId, amount, id) => {
@@ -30,7 +69,8 @@ test('Dank Memer processing edits preserve the donor until success without addin
     id: messageId,
     guildId: config.guildId,
     author: { id: config.ids.dankMemerBotId, bot: true },
-    guild: { members: {
+    channelId: '333',
+    guild: { channels: captureDonationLogs(logs), members: {
       async fetch({ user, force }) {
         assert.equal(user, donorId);
         assert.equal(force, true);
@@ -67,6 +107,9 @@ test('Dank Memer processing edits preserve the donor until success without addin
   await messageUpdate.execute(pending, success);
   assert.equal(adjust.mock.callCount(), 2);
   assert.equal(receipts.size, 1);
+  assert.equal(logs.length, 1);
+  assert.equal(logs[0].id, '1585553945957503026');
+  assert.match(JSON.stringify(logs[0].embed), /Automatic.*1,000.*10,000,000,000/);
   assert.equal(replies.length, 1);
   const receipt = replies[0].embeds[0].toJSON();
   assert.equal(receipt.color, 0x57f287);
@@ -98,6 +141,7 @@ async function checkItemLookup(t, lookupType) {
   const confirmedAt = new Date('2026-12-04T08:45:00Z');
   const replies = [];
   const confirmations = [];
+  const logs = [];
   const addedRoles = [];
   const existingRoles = new Set(['826196972167757875']);
   let pending;
@@ -125,7 +169,7 @@ async function checkItemLookup(t, lookupType) {
     guildId: config.guildId,
     channelId,
     author: { id: config.ids.dankMemerBotId, bot: true },
-    guild: { members: {
+    guild: { channels: captureDonationLogs(logs), members: {
       async fetch() {
         return { roles: { cache: existingRoles, async add(roleId) { addedRoles.push(roleId); } } };
       }
@@ -157,6 +201,7 @@ async function checkItemLookup(t, lookupType) {
   const lookup = {
     ...base,
     id: '1578331698070945884',
+    url: 'https://discord.com/channels/222/333/1578331698070945884',
     reference: { messageId: '1578331697156456469' },
     embeds: [{
       title: 'Stuffed Reward Box',
@@ -207,6 +252,17 @@ async function checkItemLookup(t, lookupType) {
   await execute({ ...lookup, fetchReference: async () => command });
   assert.equal(adjust.mock.callCount(), 1);
   assert.equal(confirmations.length, 1);
+  assert.equal(logs.length, 1);
+  const fields = Object.fromEntries(logs[0].embed.fields.map(f => [f.name, f.value]));
+  assert.match(fields.Source, /Automatic/);
+  assert.ok(fields.Donor.includes(donorId));
+  assert.equal(fields.Item, 'Stuffed Reward Box');
+  assert.equal(fields.Quantity, '2');
+  assert.equal(fields['Market price each'], '⏣ 4,000,000,000');
+  assert.equal(fields['Amount added'], '⏣ 8,000,000,000');
+  assert.equal(fields['Total donated'], '⏣ 8,000,000,100');
+  assert.ok(fields.Messages.includes(`/${channelId}/${donationId}`));
+  assert.ok(fields.Messages.includes(lookup.url));
   assert.equal(confirmations[0].reply.messageReference, donationId);
   assert.deepEqual(confirmations[0].allowedMentions.users, [donorId]);
   const receipt = confirmations[0].embeds[0].toJSON();

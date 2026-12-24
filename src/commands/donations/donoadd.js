@@ -2,6 +2,7 @@ const donationService = require('../../database/services/donationService');
 const config = require('../../config');
 const { parseAmount } = require('../../utils/validators');
 const { Theme } = require('../../utils/embeds');
+const logDonation = require('../../utils/donationLog');
 
 module.exports = {
   name: 'donoadd',
@@ -18,8 +19,8 @@ module.exports = {
     if (!user)
       return message.reply({ content: `Could not find any user in this server with the ID '${userId}'!` });
 
-    const action = args.shift();
-    if (!action || !['add', 'remove', '+', '-'].includes(action.toLowerCase()))
+    const action = args.shift()?.toLowerCase();
+    if (!['add', 'remove', '+', '-'].includes(action))
       return message.reply(eg);
 
     let amount = args.shift();
@@ -30,6 +31,9 @@ module.exports = {
     const dbUser = await donationService.adjustMainDonation(
       userId, message.guild.id, adding ? amount : -amount
     );
+    await logDonation(message, {
+      donorId: userId, amount: adding ? amount : -amount, total: dbUser.messages, command: 'fh d'
+    });
     if (adding) {
       return message.reply({
         embeds: [

@@ -4,6 +4,7 @@ const PendingItem = require('../../database/models/pendingDankItemDonation');
 const donationService = require('../../database/services/donationService');
 const { infoEmbed, successEmbed, warningEmbed } = require('../../utils/embeds');
 const logger = require('../../utils/logger');
+const logDonation = require('../../utils/donationLog');
 
 const pendingDonors = new Map();
 const milestoneUpdates = new Map();
@@ -181,6 +182,12 @@ async function creditItemPrice(message, item) {
     }
 
     const balance = await donationService.adjustMainDonation(donorId, message.guildId, amount, donation.id);
+    if (balance) {
+      await logDonation(message, {
+        donorId, amount, total: balance.messages, sourceId: donation.id,
+        item: { name: item.title, quantity: donation.quantity, price }
+      });
+    }
     await PendingItem.updateOne({ _id: donation.id }, { $set: { credited: true } });
     if (!balance) continue;
     const receipt = await donationReceipt(
@@ -227,6 +234,7 @@ async function execute(message, previousMessage) {
       pendingDonors.delete(message.id);
       return;
     }
+    await logDonation(message, { donorId, amount, total: donation.messages });
     const receipt = await donationReceipt(
       message.guild, donorId, donation.messages,
       `Added **${formatCoins(amount)}** to <@${donorId}>'s donations.`
