@@ -123,43 +123,40 @@ async function promptForItemPrice(message, donorId, name, quantity) {
   await message.reply({
     embeds: [infoEmbed({
       title: 'Item Donation Pending',
-      description: `<@${donorId}>, use ${dankItemCommand} in this channel and select **${name}**, or paste \`pls item ${lookupName}\` here. I’ll log your donation at Dank Memer’s market average.`
+      description: `<@${donorId}>, anyone in this channel can use ${dankItemCommand} and select **${name}**, or paste \`pls item ${lookupName}\` here. I’ll log your donation at Dank Memer’s market average.`
     })],
     ...replyOptions(donorId, message.id)
   });
   await PendingItem.updateOne({ _id: message.id }, { $set: { prompted: true } });
 }
 
-async function getItemLookup(message) {
+async function getItemLookupTime(message) {
   if (message.reference?.messageId) {
     const command = await message.fetchReference();
     if (!command.author.bot && /^pls\s+item\s+\S/i.test(command.content.trim())) {
-      return { donorId: command.author.id, requestedAt: command.createdAt };
+      return command.createdAt;
     }
     return;
   }
 
   const interaction = getCommandInteraction(message, 'item');
   if (!interaction?.id) return;
-  const donorId = interaction.user.id;
   // Modern interaction metadata omits the command name. The item card's button identifies its owner.
   const hasMarketView = message.components?.some((row) => row.components?.some(
-    (button) => button.customId?.startsWith(`item-marketview:${donorId}:`)
+    (button) => button.customId?.startsWith(`item-marketview:${interaction.user.id}:`)
   ));
   if (message.interaction?.commandName === 'item' || hasMarketView) {
-    return { donorId, requestedAt: new Date(SnowflakeUtil.timestampFrom(interaction.id)) };
+    return new Date(SnowflakeUtil.timestampFrom(interaction.id));
   }
 }
 
 async function creditItemPrice(message, item) {
-  const lookup = await getItemLookup(message);
-  if (!lookup) return;
+  const requestedAt = await getItemLookupTime(message);
+  if (!requestedAt) return;
 
-  const { donorId, requestedAt } = lookup;
   const donations = await PendingItem.find({
     guildId: message.guildId,
     channelId: message.channelId,
-    donorId,
     itemKey: itemKey(item.title),
     credited: false,
     confirmedAt: { $lte: requestedAt }
@@ -170,6 +167,7 @@ async function creditItemPrice(message, item) {
   const average = averageValue.exec(market?.value ?? '');
   const price = average && numberFrom(average[1]);
   for (const donation of donations) {
+    const { donorId } = donation;
     const amount = price * donation.quantity;
     if (!Number.isSafeInteger(amount) || amount <= 0) {
       await message.reply({

@@ -12,6 +12,6 @@ const schema = new Schema({
   credited: { type: Boolean, default: false }
 });
 
-schema.index({ guildId: 1, channelId: 1, donorId: 1, itemKey: 1, credited: 1, confirmedAt: 1 });
+schema.index({ guildId: 1, channelId: 1, itemKey: 1, credited: 1, confirmedAt: 1 });
 
 module.exports = model('PendingDankItemDonation', schema);

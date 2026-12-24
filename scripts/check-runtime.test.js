@@ -77,7 +77,16 @@ test('Dank Memer processing edits preserve the donor until success without addin
   }]);
 });
 
-test('Dank Memer item lookup credits quantity times market average to the original donor', async (t) => {
+test('fh ping shows latency and bot uptime', async () => {
+  const ping = require('../src/commands/info/ping');
+  const reply = await ping.execute({ client: { ws: { ping: 42 }, uptime: 93784999 }, reply: text => text });
+  assert.equal(reply, 'Pong! 42ms · Uptime: 1d 2h 3m 4s');
+});
+
+test('another user’s pls item lookup credits the original donor', t => checkItemLookup(t, 'prefix'));
+test('another user’s /item lookup credits the original donor', t => checkItemLookup(t, 'slash'));
+
+async function checkItemLookup(t, lookupType) {
   const config = require('../src/config');
   const PendingItem = require('../src/database/models/pendingDankItemDonation');
   const donationService = require('../src/database/services/donationService');
@@ -159,12 +168,15 @@ test('Dank Memer item lookup credits quantity times market average to the origin
     }],
     channel: { async send(options) { confirmations.push(options); } }
   };
+  const helperId = '987654321012345678';
   const command = {
-    author: { id: donorId },
+    author: { id: helperId },
     content: 'Pls item stuffedrew',
     createdAt: new Date('2026-12-04T08:46:40Z')
   };
-  await execute({ ...lookup, fetchReference: async () => ({ ...command, author: { id: '987654321012345678' } }) });
+  const prefix = { ...lookup, fetchReference: async () => command };
+  await execute({ ...prefix, channelId: 'another-channel' });
+  await execute({ ...prefix, embeds: [{ ...lookup.embeds[0], title: 'Another Item' }] });
   await execute({ ...lookup, fetchReference: async () => ({ ...command, createdAt: new Date(0) }) });
   await execute({
     ...lookup,
@@ -180,21 +192,23 @@ test('Dank Memer item lookup credits quantity times market average to the origin
     interactionMetadata: {
       id: '1578336500787974154',
       type: InteractionType.ApplicationCommand,
-      user: { id: donorId }
+      user: { id: helperId }
     },
     components: [{
       type: ComponentType.ActionRow,
-      components: [{ type: ComponentType.Button, customId: `item-marketview:${donorId}:325` }]
+      components: [{ type: ComponentType.Button, customId: `item-marketview:${helperId}:325` }]
     }]
   };
   await execute({ ...slash, components: [] });
   assert.equal(adjust.mock.callCount(), 0);
-  await execute(slash);
+  await execute(lookupType === 'slash' ? slash : prefix);
+  assert.equal(adjust.mock.callCount(), 1);
   await execute(slash);
   await execute({ ...lookup, fetchReference: async () => command });
   assert.equal(adjust.mock.callCount(), 1);
   assert.equal(confirmations.length, 1);
   assert.equal(confirmations[0].reply.messageReference, donationId);
+  assert.deepEqual(confirmations[0].allowedMentions.users, [donorId]);
   const receipt = confirmations[0].embeds[0].toJSON();
   assert.equal(receipt.color, 0x57f287);
   assert.match(receipt.description, /⏣ 8,000,000,000.*⏣ 4,000,000,000 each.*\n.*⏣ 8,000,000,100/);
@@ -206,7 +220,7 @@ test('Dank Memer item lookup credits quantity times market average to the origin
     name: 'Milestone Roles Added',
     value: addedRoles.map((id) => `<@&${id}>`).join('\n')
   }]);
-});
+}
 
 test('mafia ping acknowledges the command, announces the event, and has its own cooldown', async (t) => {
   let now = Date.now();
