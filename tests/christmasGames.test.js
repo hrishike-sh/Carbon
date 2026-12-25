@@ -5,6 +5,33 @@ const { ids } = require('../src/config');
 const command = require('../src/commands/presents24/mg');
 const games = require('../src/utils/christmasGames');
 const Presents = require('../src/database/models/presents');
+const addPresents = require('../src/commands/presents24/addpresents');
+
+test('only server administrators can award positive whole presents to members', async t => {
+  const { PermissionFlagsBits } = require('discord.js');
+  const { message, posts } = fixture();
+  const id = '123456789012345678';
+  const update = t.mock.method(Presents, 'findOneAndUpdate', async () => ({ amount: 125 }));
+  message.member = { permissions: { has: () => false } };
+  await addPresents.execute(message, [id, '100']);
+  assert.match(posts.pop(), /Administrator/);
+  message.member.permissions.has = bit => bit === PermissionFlagsBits.Administrator;
+  await addPresents.execute({ ...message, guild: { id: 'other' } }, [id, '100']);
+  message.guild.members = { fetch: async () => ({ id, user: { bot: true } }) };
+  await addPresents.execute(message, [id, '100']);
+  message.guild.members.fetch = async userId => ({ id: userId, user: { bot: false } });
+  for (const amount of ['0', '-1', '1.5', '1e3', '9007199254740992']) {
+    await addPresents.execute(message, [id, amount]);
+  }
+  assert.equal(update.mock.callCount(), 0);
+  for (const target of [id, `<@${id}>`]) {
+    await addPresents.execute(message, [target, '100']);
+    assert.match(posts.pop().content, /125/);
+    assert.deepEqual(update.mock.calls.at(-1).arguments, [
+      { userId: id }, { $inc: { amount: 100 } }, { upsert: true, returnDocument: 'after' }
+    ]);
+  }
+});
 
 function solve(game, keys) {
   const player = {};
